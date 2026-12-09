@@ -8,6 +8,8 @@ mod_id="web-shortcut-handoff"
 assets=(
   "theme.json"
   "chrome/shortcut-handoff.uc.js"
+  "chrome/shortcut-handoff-shared.js"
+  "chrome/shortcut-handoff-i18n.js"
   "chrome/shortcut-handoff.html"
   "chrome/shortcut-handoff.css"
   "chrome/shortcut-handoff-popup.js"

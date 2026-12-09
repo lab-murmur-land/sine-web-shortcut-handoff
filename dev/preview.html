@@ -86,9 +86,33 @@
       border-color: #777777;
     }
 
+    .mock-btn[data-global-paused="true"] {
+      background-color: #7c4a12;
+      border-color: #d97706;
+    }
+
     .dev-label {
       font-weight: 600;
       color: var(--stage-muted);
+      white-space: nowrap;
+    }
+
+    .dev-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .site-select {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid var(--stage-border);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
     }
 
     .reset-btn {
@@ -126,15 +150,25 @@
       border: 0;
     }
   </style>
+  <script src="../chrome/shortcut-handoff-shared.js"></script>
+  <script src="../chrome/shortcut-handoff-i18n.js"></script>
   <script src="./demo-shortcuts.js"></script>
 </head>
 <body>
   <div class="dev-bar">
     <div class="dev-left">
-      <button id="mock-toolbar-btn" class="mock-btn" type="button" data-enabled="true" title="Demo toolbar butonu (aç/kapat)">⌨</button>
+      <button id="mock-toolbar-btn" class="mock-btn" type="button" data-enabled="true" data-global-paused="false" title="Demo toolbar butonu (aç/kapat)">⌨</button>
       <span class="dev-label">Demo UI Önizleme</span>
     </div>
-    <button id="reset-demo-btn" class="reset-btn" type="button">Sıfırla</button>
+    <div class="dev-right">
+      <select id="demo-site-select" class="site-select" aria-label="Aktif demo sitesi">
+        <option value="github.com">github.com</option>
+        <option value="figma.com">figma.com</option>
+        <option value="localhost:3000">localhost:3000</option>
+        <option value="about:newtab">about:newtab</option>
+      </select>
+      <button id="reset-demo-btn" class="reset-btn" type="button">Sıfırla</button>
+    </div>
   </div>
 
   <div id="popup-shell" class="popup-shell">
@@ -143,9 +177,9 @@
 
   <script>
     (() => {
-      const HOST_SOURCE = "web-shortcut-handoff-host";
-      const POPUP_SOURCE = "web-shortcut-handoff-popup";
-      const STORAGE_KEY = "web-shortcut-handoff-demo-state-v1";
+      const Shared = globalThis.WebShortcutHandoffShared;
+      const I18n = globalThis.WebShortcutHandoffI18n;
+      const STORAGE_KEY = "web-shortcut-handoff-demo-state-v2";
       const DEFAULT_SELECTED = [
         "key_close",
         "key_newNavigatorTab",
@@ -155,6 +189,7 @@
       ];
 
       const mockBtn = document.getElementById("mock-toolbar-btn");
+      const siteSelect = document.getElementById("demo-site-select");
       const resetBtn = document.getElementById("reset-demo-btn");
       const popupShell = document.getElementById("popup-shell");
       const frame = document.getElementById("popup-frame");
@@ -167,55 +202,118 @@
         ? demoItems.filter((item) => item.active).map((item) => item.id)
         : DEFAULT_SELECTED;
 
-      let enabled = true;
-      let selected = new Set(initialSelected);
+      function createDefaultState() {
+        return {
+          localePref: "auto",
+          globalEnabled: true,
+          toggleShortcut: "Ctrl+Alt+K",
+          currentSite: "github.com",
+          sites: {
+            "github.com": { enabled: true, shortcuts: [...initialSelected] },
+            "figma.com": { enabled: true, shortcuts: ["key_close", "key_newNavigatorTab", "key_find"] },
+            "localhost:3000": { enabled: false, shortcuts: ["key_close", "key_reload"] },
+          },
+        };
+      }
+
+      let demoState = createDefaultState();
+      let isListening = false;
 
       function loadPersisted() {
         try {
           const raw = localStorage.getItem(STORAGE_KEY);
           if (!raw) return;
           const parsed = JSON.parse(raw);
-          if (typeof parsed.enabled === "boolean") {
-            enabled = parsed.enabled;
+          if (typeof parsed.localePref === "string") {
+            demoState.localePref = I18n.normalizeLocalePref(parsed.localePref);
           }
-          if (Array.isArray(parsed.selected)) {
-            selected = new Set(parsed.selected.filter((id) => typeof id === "string"));
+          if (typeof parsed.globalEnabled === "boolean") {
+            demoState.globalEnabled = parsed.globalEnabled;
+          }
+          if (typeof parsed.toggleShortcut === "string") {
+            demoState.toggleShortcut = parsed.toggleShortcut;
+          }
+          if (typeof parsed.currentSite === "string" && parsed.currentSite) {
+            demoState.currentSite = parsed.currentSite;
+          }
+          if (parsed.sites) {
+            demoState.sites = Shared.normalizeSitesMap(parsed.sites, { pruneEmpty: true });
           }
         } catch (_) {}
       }
 
       function savePersisted() {
         try {
-          localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify({ enabled, selected: [...selected] })
-          );
+          demoState.sites = Shared.normalizeSitesMap(demoState.sites, { pruneEmpty: true });
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(demoState));
         } catch (_) {}
       }
 
-      function updateMockButton() {
-        mockBtn.dataset.enabled = enabled && selected.size > 0 ? "true" : "false";
+      function getCurrentSiteInfo() {
+        const value = demoState.currentSite;
+        if (value.startsWith("about:")) {
+          return { key: null, label: value, supported: false };
+        }
+        return { key: value, label: value, supported: true };
       }
 
-      function buildShortcuts() {
-        return demoItems.map((item) => ({
-          id: item.id,
-          shortcut: item.shortcut,
-          description: item.description,
-          label: `${item.shortcut} — ${item.description} (${item.id})`,
-          active: selected.has(item.id),
-          checked: selected.has(item.id),
-        }));
+      function updateMockButton() {
+        const siteInfo = getCurrentSiteInfo();
+        const siteConfig = siteInfo.supported
+          ? Shared.getSiteConfig(demoState.sites, siteInfo.key)
+          : { enabled: false, shortcuts: new Set() };
+        const siteActive =
+          demoState.globalEnabled && siteInfo.supported && siteConfig.enabled;
+        mockBtn.dataset.enabled = siteActive ? "true" : "false";
+        mockBtn.dataset.globalPaused = demoState.globalEnabled ? "false" : "true";
+        siteSelect.value = demoState.currentSite;
+      }
+
+      function buildShortcuts(selectedSet, locale) {
+        return demoItems.map((item) => {
+          const classified = Shared.classifyShortcut(item.id, item.keyset, item.customGroupLabel);
+          return {
+            id: item.id,
+            shortcut: item.shortcut,
+            description: item.description,
+            label: `${item.shortcut} — ${item.description} (${item.id})`,
+            mainGroupId: classified.mainGroupId,
+            groupId: classified.groupId,
+            customGroupLabel: classified.customGroupLabel,
+            mainGroup: I18n.getMainGroupLabel(locale, classified.mainGroupId),
+            group: classified.groupId
+              ? I18n.getSubGroupLabel(locale, classified.groupId, classified.customGroupLabel)
+              : "",
+            active: selectedSet.has(item.id),
+            checked: selectedSet.has(item.id),
+          };
+        });
       }
 
       function postState() {
         updateMockButton();
+        const localePref = I18n.normalizeLocalePref(demoState.localePref);
+        const locale = I18n.resolveLocale(localePref);
+        const siteInfo = getCurrentSiteInfo();
+        const siteConfig = siteInfo.supported
+          ? Shared.getSiteConfig(demoState.sites, siteInfo.key)
+          : { enabled: false, shortcuts: new Set() };
+
         frame.contentWindow?.postMessage(
           JSON.stringify({
-            source: HOST_SOURCE,
+            source: Shared.HOST_SOURCE,
             type: "state",
-            enabled,
-            shortcuts: buildShortcuts(),
+            localePref,
+            locale,
+            globalEnabled: demoState.globalEnabled,
+            enabled: demoState.globalEnabled && siteInfo.supported && siteConfig.enabled,
+            siteKey: siteInfo.key,
+            siteLabel: siteInfo.label,
+            siteSupported: siteInfo.supported,
+            siteEnabled: siteConfig.enabled,
+            toggleShortcut: demoState.toggleShortcut,
+            savedSites: Shared.buildSavedSitesList(demoState.sites, siteInfo.key),
+            shortcuts: buildShortcuts(siteConfig.shortcuts, locale),
           }),
           "*"
         );
@@ -245,60 +343,151 @@
         copyFallback(text);
       }
 
-      function parsePopupMessage(raw) {
-        let parsed = raw;
-        if (typeof raw === "string") {
-          try {
-            parsed = JSON.parse(raw);
-          } catch (_) {
-            return null;
-          }
-        }
-        if (!parsed || typeof parsed !== "object" || parsed.source !== POPUP_SOURCE) {
-          return null;
-        }
-        return parsed;
+      function toggleCurrentSite() {
+        const siteInfo = getCurrentSiteInfo();
+        if (!siteInfo.supported || !siteInfo.key) return;
+        const cfg = Shared.getSiteConfig(demoState.sites, siteInfo.key);
+        demoState.sites[siteInfo.key] = {
+          enabled: !cfg.enabled,
+          shortcuts: [...cfg.shortcuts],
+        };
+        savePersisted();
+        postState();
       }
 
       window.addEventListener("message", (event) => {
         if (event.source !== frame.contentWindow) return;
-        const msg = parsePopupMessage(event.data);
+        const msg = Shared.parseProtocolPayload(event.data, Shared.POPUP_SOURCE);
         if (!msg) return;
 
         if (msg.type === "ready") {
           postState();
-        } else if (msg.type === "set-master") {
-          enabled = Boolean(msg.enabled);
+        } else if (msg.type === "set-global-enabled" || msg.type === "set-master") {
+          demoState.globalEnabled = Boolean(msg.enabled);
+          savePersisted();
+          postState();
+        } else if (msg.type === "toggle-site-via-shortcut") {
+          toggleCurrentSite();
+        } else if (msg.type === "set-locale") {
+          demoState.localePref = I18n.normalizeLocalePref(msg.locale);
+          savePersisted();
+          postState();
+        } else if (msg.type === "set-site-enabled") {
+          const siteInfo = getCurrentSiteInfo();
+          const targetKey =
+            typeof msg.siteKey === "string" && msg.siteKey ? msg.siteKey : siteInfo.key;
+          if (!targetKey) return;
+          const cfg = Shared.getSiteConfig(demoState.sites, targetKey);
+          demoState.sites[targetKey] = {
+            enabled: Boolean(msg.enabled),
+            shortcuts: [...cfg.shortcuts],
+          };
           savePersisted();
           postState();
         } else if (msg.type === "toggle-shortcut") {
-          if (typeof msg.id !== "string" || !msg.id) return;
+          const siteInfo = getCurrentSiteInfo();
+          if (!siteInfo.supported || typeof msg.id !== "string" || !msg.id) return;
           const nextActive = typeof msg.active === "boolean" ? msg.active : Boolean(msg.checked);
-          if (nextActive) selected.add(msg.id);
-          else selected.delete(msg.id);
+          const cfg = Shared.getSiteConfig(demoState.sites, siteInfo.key);
+          if (nextActive) cfg.shortcuts.add(msg.id);
+          else cfg.shortcuts.delete(msg.id);
+          demoState.sites[siteInfo.key] = {
+            enabled: cfg.enabled,
+            shortcuts: [...cfg.shortcuts],
+          };
           savePersisted();
           postState();
         } else if (msg.type === "set-shortcuts-bulk") {
-          if (!Array.isArray(msg.ids)) return;
+          const siteInfo = getCurrentSiteInfo();
+          if (!siteInfo.supported || !Array.isArray(msg.ids)) return;
           const nextActive = typeof msg.active === "boolean" ? msg.active : Boolean(msg.checked);
+          const cfg = Shared.getSiteConfig(demoState.sites, siteInfo.key);
           for (const id of msg.ids) {
             if (typeof id === "string" && id) {
-              if (nextActive) selected.add(id);
-              else selected.delete(id);
+              if (nextActive) cfg.shortcuts.add(id);
+              else cfg.shortcuts.delete(id);
             }
           }
+          demoState.sites[siteInfo.key] = {
+            enabled: cfg.enabled,
+            shortcuts: [...cfg.shortcuts],
+          };
           savePersisted();
           postState();
+        } else if (msg.type === "delete-site") {
+          if (typeof msg.siteKey === "string" && msg.siteKey) {
+            delete demoState.sites[msg.siteKey];
+            savePersisted();
+            postState();
+          }
+        } else if (msg.type === "set-toggle-shortcut") {
+          demoState.toggleShortcut = typeof msg.shortcut === "string" ? msg.shortcut.trim() : "";
+          savePersisted();
+          postState();
+        } else if (msg.type === "set-listening") {
+          isListening = Boolean(msg.listening);
         } else if (msg.type === "copy-text") {
           if (typeof msg.text === "string") {
             copyText(msg.text);
           }
         } else if (msg.type === "close") {
+          isListening = false;
           popupShell.hidden = true;
         }
       });
 
+      window.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.isComposing) return;
+          if (isListening) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (
+              event.key === "Escape" &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.shiftKey &&
+              !event.metaKey
+            ) {
+              isListening = false;
+              frame.contentWindow?.postMessage(
+                JSON.stringify({ source: Shared.HOST_SOURCE, type: "cancel-listening" }),
+                "*"
+              );
+              return;
+            }
+            const combo = Shared.formatKeyboardEvent(event);
+            if (!combo) return;
+            isListening = false;
+            frame.contentWindow?.postMessage(
+              JSON.stringify({ source: Shared.HOST_SOURCE, type: "captured-shortcut", shortcut: combo }),
+              "*"
+            );
+            return;
+          }
+
+          if (demoState.toggleShortcut) {
+            const combo = Shared.formatKeyboardEvent(event);
+            if (combo && combo === demoState.toggleShortcut) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!event.repeat) {
+                toggleCurrentSite();
+              }
+            }
+          }
+        },
+        true
+      );
+
       frame.addEventListener("load", () => {
+        postState();
+      });
+
+      siteSelect.addEventListener("change", () => {
+        demoState.currentSite = siteSelect.value;
+        savePersisted();
         postState();
       });
 
@@ -306,15 +495,14 @@
         popupShell.hidden = !popupShell.hidden;
         if (!popupShell.hidden) {
           frame.contentWindow?.postMessage(
-            JSON.stringify({ source: HOST_SOURCE, type: "focus-search" }),
+            JSON.stringify({ source: Shared.HOST_SOURCE, type: "focus-search" }),
             "*"
           );
         }
       });
 
       resetBtn.addEventListener("click", () => {
-        enabled = true;
-        selected = new Set(initialSelected);
+        demoState = createDefaultState();
         savePersisted();
         popupShell.hidden = false;
         postState();

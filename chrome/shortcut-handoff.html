@@ -4,57 +4,181 @@
   <meta charset="utf-8">
   <title>sine-web-shortcut-handoff</title>
   <link rel="stylesheet" href="./shortcut-handoff-popup.css">
+  <script src="./shortcut-handoff-shared.js" defer></script>
+  <script src="./shortcut-handoff-i18n.js" defer></script>
   <script src="./shortcut-handoff-popup.js" defer></script>
 </head>
 <body>
   <main class="app">
     <header class="header">
-      <div class="title-group">
-        <strong class="title">Kısayol paylaşımı</strong>
-        <span id="web-shortcut-handoff-count" class="count-badge">0 aktif</span>
+      <div class="header-left">
+        <div id="web-shortcut-handoff-header-shortcuts" class="header-site-group">
+          <span id="web-shortcut-handoff-site-dot" class="site-dot" aria-hidden="true"></span>
+          <span id="web-shortcut-handoff-site-label" class="header-site-name">—</span>
+          <span id="web-shortcut-handoff-count" class="count-badge">0 active</span>
+        </div>
+        <div id="web-shortcut-handoff-header-settings" class="header-settings-group" hidden>
+          <span class="header-settings-title" data-i18n="settingsTitle">Settings</span>
+        </div>
       </div>
-      <label class="master-label">
-        <input id="web-shortcut-handoff-master" type="checkbox">
-        <span>Genel olarak açık</span>
-      </label>
+
+      <div class="header-right">
+        <label
+          id="web-shortcut-handoff-site-toggle-label"
+          class="toggle-switch"
+          title="Enable or pause shortcut handoff on this site"
+          data-i18n-title="siteToggleTooltip">
+          <input
+            id="web-shortcut-handoff-site-toggle"
+            type="checkbox"
+            aria-label="Enable or pause shortcut handoff on this site"
+            data-i18n-aria-label="siteToggleAria">
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+        </label>
+        <button
+          id="web-shortcut-handoff-settings-btn"
+          class="icon-btn"
+          type="button"
+          aria-pressed="false"
+          title="Open settings">
+          <svg class="icon-gear" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <svg class="icon-back" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <path d="M19 12H5"></path>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+        </button>
+      </div>
     </header>
-    <div id="web-shortcut-handoff-paused" class="paused-banner" hidden>
-      Paylaşım duraklatıldı — kısayol seçimleriniz korunuyor.
-    </div>
-    <div class="toolbar">
-      <input
-        id="web-shortcut-handoff-search"
-        class="search-input"
-        type="search"
-        placeholder="Ara…"
-        aria-label="Kısayollarda ara">
-      <button
-        id="web-shortcut-handoff-listen"
-        class="listen-btn"
-        type="button"
-        aria-pressed="false"
-        title="Tuşa basarak kısayol ara">⌨</button>
-      <label class="select-all-label" title="Görünen kısayolların tümünü seç veya kaldır">
-        <input id="web-shortcut-handoff-select-all" type="checkbox">
-        <span>Tümü</span>
-      </label>
-      <button
-        id="web-shortcut-handoff-set-active"
-        class="action-btn action-btn-active"
-        type="button"
-        title="Seçili kısayolları Aktif olarak kaydet">Aktif</button>
-      <button
-        id="web-shortcut-handoff-set-passive"
-        class="action-btn action-btn-passive"
-        type="button"
-        title="Seçili kısayolları Pasif olarak kaydet">Pasif</button>
-      <button
-        id="web-shortcut-handoff-copy-json"
-        class="copy-json-btn"
-        type="button"
-        title="Seçili kısayolları durumlarıyla birlikte JSON olarak kopyala">JSON</button>
-    </div>
-    <div id="web-shortcut-handoff-list" class="shortcut-list" role="list"></div>
+
+    <section id="web-shortcut-handoff-main-view" class="main-view">
+      <div id="web-shortcut-handoff-status-banner" class="status-banner" hidden>
+        <span id="web-shortcut-handoff-status-text" class="status-banner-text"></span>
+        <button id="web-shortcut-handoff-status-action" class="status-banner-btn" type="button" hidden>Aç</button>
+      </div>
+
+      <div class="toolbar">
+        <input
+          id="web-shortcut-handoff-search"
+          class="search-input"
+          type="search"
+          placeholder="Search…"
+          aria-label="Search shortcuts"
+          data-i18n-placeholder="searchPlaceholder"
+          data-i18n-aria-label="searchAriaLabel">
+        <button
+          id="web-shortcut-handoff-listen"
+          class="listen-btn"
+          type="button"
+          aria-pressed="false"
+          title="Press a key to search shortcuts"
+          data-i18n-title="listenTitle">⌨</button>
+        <label
+          class="select-all-label"
+          title="Select or clear all visible shortcuts"
+          data-i18n-title="selectAllTitle">
+          <input id="web-shortcut-handoff-select-all" type="checkbox">
+          <span data-i18n="selectAllLabel">All</span>
+        </label>
+        <button
+          id="web-shortcut-handoff-set-active"
+          class="action-btn action-btn-active"
+          type="button"
+          title="Save selected shortcuts as Active"
+          data-i18n="btnActive"
+          data-i18n-title="btnActiveTitle">Active</button>
+        <button
+          id="web-shortcut-handoff-set-passive"
+          class="action-btn action-btn-passive"
+          type="button"
+          title="Save selected shortcuts as Passive"
+          data-i18n="btnPassive"
+          data-i18n-title="btnPassiveTitle">Passive</button>
+        <button
+          id="web-shortcut-handoff-copy-json"
+          class="copy-json-btn"
+          type="button"
+          title="Copy selected shortcuts and their status as JSON"
+          data-i18n="btnJson"
+          data-i18n-title="btnJsonTitle">JSON</button>
+      </div>
+
+      <div id="web-shortcut-handoff-list" class="shortcut-list" role="list"></div>
+    </section>
+
+    <section id="web-shortcut-handoff-settings-view" class="settings-view" hidden>
+      <div class="settings-group">
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label" data-i18n="settingGlobalLabel">Enable on all sites</span>
+            <span class="setting-hint" data-i18n="settingGlobalHint">When turned off, all sites are paused while keeping per-site settings.</span>
+          </div>
+          <label
+            class="toggle-switch"
+            title="Enable or pause shortcut handoff across all sites"
+            data-i18n-title="settingGlobalAria">
+            <input
+              id="web-shortcut-handoff-master"
+              type="checkbox"
+              aria-label="Enable or pause shortcut handoff across all sites"
+              data-i18n-aria-label="settingGlobalAria">
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label" data-i18n="settingShortcutLabel">Site toggle shortcut</span>
+            <span class="setting-hint" data-i18n="settingShortcutHint">Toggles shortcut handoff on the active site only.</span>
+          </div>
+          <div class="shortcut-recorder">
+            <button id="web-shortcut-handoff-record-toggle" class="shortcut-cap is-unset" type="button" aria-pressed="false" title="Click to assign a shortcut">Assign key</button>
+            <button
+              id="web-shortcut-handoff-clear-toggle"
+              class="shortcut-clear-btn"
+              type="button"
+              title="Remove shortcut"
+              aria-label="Remove shortcut"
+              data-i18n-title="shortcutClearTitle"
+              data-i18n-aria-label="shortcutClearTitle"
+              hidden>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span id="web-shortcut-handoff-lang-label" class="setting-label" data-i18n="settingLanguageLabel">Language</span>
+            <span id="web-shortcut-handoff-lang-hint" class="setting-hint" data-i18n="settingLanguageHint">Automatically follows browser language or sets a fixed locale.</span>
+          </div>
+          <div
+            class="lang-segmented"
+            role="group"
+            aria-label="Interface language"
+            data-i18n-aria-label="settingLanguageAria">
+            <button id="web-shortcut-handoff-lang-auto" class="lang-seg-btn is-active" type="button" data-locale-pref="auto" aria-pressed="true" data-i18n="langAuto">Auto</button>
+            <button id="web-shortcut-handoff-lang-tr" class="lang-seg-btn" type="button" data-locale-pref="tr" aria-pressed="false" data-i18n="langTr">Türkçe</button>
+            <button id="web-shortcut-handoff-lang-en" class="lang-seg-btn" type="button" data-locale-pref="en" aria-pressed="false" data-i18n="langEn">English</button>
+          </div>
+        </div>
+
+        <div id="web-shortcut-handoff-toggle-error" class="settings-error" hidden></div>
+      </div>
+
+      <div class="settings-group settings-group-sites">
+        <div class="settings-section-header">
+          <span class="settings-section-title" data-i18n="savedSitesTitle">Saved sites</span>
+          <span id="web-shortcut-handoff-sites-count" class="count-badge">0 sites</span>
+        </div>
+        <div id="web-shortcut-handoff-sites-list" class="saved-sites-list" role="list"></div>
+      </div>
+    </section>
   </main>
 </body>
 </html>

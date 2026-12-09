@@ -1,18 +1,16 @@
 (() => {
-  const PREF = "userChrome.reservedKeys.webCapture.shortcuts";
-  const LEGACY_PREF = "userChrome.reservedKeys.webCapture";
-  const MASTER_PREF = "userChrome.reservedKeys.webCapture.enabled";
+  const BASE_URL = "chrome://sine/content/web-shortcut-handoff/chrome/";
+  const UI_URL = BASE_URL + "shortcut-handoff.html";
+  const CSS_URL = BASE_URL + "shortcut-handoff.css";
+  const SHARED_URL = BASE_URL + "shortcut-handoff-shared.js";
+  const I18N_URL = BASE_URL + "shortcut-handoff-i18n.js";
+
   const MARK = "data-codex-original-reserved";
   const BUTTON_ID = "zen-reserved-key-toggle";
   const PANEL_ID = BUTTON_ID + "-menu";
   const FRAME_ID = "web-shortcut-handoff-frame";
+  const TOAST_ID = "web-shortcut-handoff-toast";
   const XHTML_NS = "http://www.w3.org/1999/xhtml";
-  const HOST_SOURCE = "web-shortcut-handoff-host";
-  const POPUP_SOURCE = "web-shortcut-handoff-popup";
-  const HOST_EVENT = "WebShortcutHandoffHost";
-  const POPUP_EVENT = "WebShortcutHandoffPopup";
-  const UI_URL = "chrome://sine/content/web-shortcut-handoff/chrome/shortcut-handoff.html";
-  const CSS_URL = "chrome://sine/content/web-shortcut-handoff/chrome/shortcut-handoff.css";
 
   const doc = window.document;
   const nav = doc.getElementById("nav-bar");
@@ -29,9 +27,32 @@
     "zen-web-shortcuts-direct-toggle",
     BUTTON_ID,
     PANEL_ID,
+    TOAST_ID,
   ]) {
     doc.getElementById(id)?.remove();
   }
+
+  function loadSupportModules() {
+    const scope = {};
+    try {
+      Services.scriptloader.loadSubScript(SHARED_URL, scope, "UTF-8");
+      Services.scriptloader.loadSubScript(I18N_URL, scope, "UTF-8");
+    } catch (error) {
+      console.error("[Web Shortcut Handoff] Failed to load support modules:", error);
+      return null;
+    }
+    const Shared = scope.WebShortcutHandoffShared || globalThis.WebShortcutHandoffShared;
+    const I18n = scope.WebShortcutHandoffI18n || globalThis.WebShortcutHandoffI18n;
+    if (!Shared || !I18n) {
+      console.error("[Web Shortcut Handoff] Support modules did not initialize.");
+      return null;
+    }
+    return { Shared, I18n };
+  }
+
+  const modules = loadSupportModules();
+  if (!modules) return;
+  const { Shared, I18n } = modules;
 
   function ensureChromeStylesheet() {
     if (!window.windowUtils) return;
@@ -53,22 +74,158 @@
     return out.length ? out : [window];
   }
 
-  function readSelection() {
+  let isUpdatingPrefs = false;
+
+  function withPrefWrite(fn) {
+    isUpdatingPrefs = true;
     try {
-      const value = Services.prefs.getStringPref(PREF, "[]");
-      const parsed = JSON.parse(value);
-      return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : []);
-    } catch (_) {
-      return new Set();
+      fn();
+    } finally {
+      isUpdatingPrefs = false;
     }
   }
 
-  function saveSelection(selection) {
-    Services.prefs.setStringPref(PREF, JSON.stringify([...selection]));
+  function isGlobalEnabled() {
+    return Services.prefs.getBoolPref(Shared.MASTER_PREF, true);
   }
 
-  function isEnabled() {
-    return Services.prefs.getBoolPref(MASTER_PREF, true);
+  function setGlobalEnabled(value) {
+    withPrefWrite(() => {
+      Services.prefs.setBoolPref(Shared.MASTER_PREF, Boolean(value));
+    });
+  }
+
+  function readLocalePref() {
+    try {
+      return I18n.normalizeLocalePref(Services.prefs.getStringPref(Shared.LOCALE_PREF, "auto"));
+    } catch (_) {
+      return "auto";
+    }
+  }
+
+  function saveLocalePref(pref) {
+    const normalized = I18n.normalizeLocalePref(pref);
+    withPrefWrite(() => {
+      Services.prefs.setStringPref(Shared.LOCALE_PREF, normalized);
+    });
+    return normalized;
+  }
+
+  function getResolvedLocale() {
+    return I18n.resolveLocale(readLocalePref());
+  }
+
+  function readToggleShortcut() {
+    try {
+      const raw = Services.prefs.getStringPref(Shared.TOGGLE_SHORTCUT_PREF, "").trim();
+      return raw && Shared.isValidToggleShortcut(raw) ? raw : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function saveToggleShortcut(combo) {
+    const next = typeof combo === "string" ? combo.trim() : "";
+    if (next && !Shared.isValidToggleShortcut(next)) return false;
+    withPrefWrite(() => {
+      Services.prefs.setStringPref(Shared.TOGGLE_SHORTCUT_PREF, next);
+    });
+    return true;
+  }
+
+  function readSitesMap() {
+    try {
+      const value = Services.prefs.getStringPref(Shared.SITES_PREF, "{}");
+      return Shared.normalizeSitesMap(JSON.parse(value));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveSitesMap(sitesMap) {
+    const cleaned = Shared.normalizeSitesMap(sitesMap, { pruneEmpty: true });
+    withPrefWrite(() => {
+      Services.prefs.setStringPref(Shared.SITES_PREF, JSON.stringify(cleaned));
+    });
+  }
+
+  function getSiteInfo(win, locale) {
+    const lang = locale || getResolvedLocale();
+    let uri = null;
+    try {
+      uri = win?.gBrowser?.selectedBrowser?.currentURI || null;
+    } catch (_) {
+      uri = null;
+    }
+    if (!uri) {
+      return { key: null, label: I18n.t(lang, "siteLoading"), supported: false };
+    }
+
+    let scheme = "";
+    try {
+      scheme = String(uri.scheme || "").toLowerCase();
+    } catch (_) {
+      scheme = "";
+    }
+
+    if (scheme === "http" || scheme === "https") {
+      let key = "";
+      let label = "";
+      try {
+        key = String(uri.hostPort || uri.host || "").toLowerCase();
+      } catch (_) {
+        key = "";
+      }
+      try {
+        label = String(uri.displayHostPort || uri.hostPort || uri.host || key || "").toLowerCase();
+      } catch (_) {
+        label = key;
+      }
+      return {
+        key: key || null,
+        label: label || `${scheme}://`,
+        supported: Boolean(key),
+      };
+    }
+
+    if (scheme === "file") {
+      return {
+        key: "file://",
+        label: I18n.t(lang, "siteLocalFiles"),
+        supported: true,
+      };
+    }
+
+    if (scheme === "moz-extension") {
+      let host = "";
+      try {
+        host = String(uri.host || "").toLowerCase();
+      } catch (_) {
+        host = "";
+      }
+      const extKey = host ? `moz-extension://${host}` : null;
+      return {
+        key: extKey,
+        label: extKey || "moz-extension://",
+        supported: Boolean(host),
+      };
+    }
+
+    let spec = "";
+    try {
+      spec = String(uri.spec || "");
+    } catch (_) {
+      spec = "";
+    }
+    const label =
+      scheme === "about"
+        ? (spec || "about:").split(/[?#]/)[0]
+        : `${scheme || "unknown"}://`;
+    return {
+      key: null,
+      label,
+      supported: false,
+    };
   }
 
   const seenKeysets = new WeakSet();
@@ -131,7 +288,7 @@
     }
   }
 
-  function keyDescription(key, win) {
+  function keyDescription(key, win, locale) {
     const parts = [];
     const modifiers = (key.getAttribute("modifiers") || "").split(/[\s,]+/).filter(Boolean);
     const names = {
@@ -163,169 +320,8 @@
     }
     stroke = stroke.replace(/^VK_/, "").replaceAll("_", " ");
     if (stroke) parts.push(stroke.length === 1 ? stroke.toUpperCase() : stroke);
-    return parts.length ? parts.join("+") : "Kısayolu tanımlı";
+    return parts.length ? parts.join("+") : I18n.t(locale, "keyDefinedFallback");
   }
-
-  const MAIN_GROUP_ORDER = [
-    "Zen Browser",
-    "Tarayıcı (Firefox)",
-    "Geliştirici Araçları",
-    "Eklentiler",
-    "Diğer",
-  ];
-
-  const SUBGROUP_ORDER = [
-    "Compact Mode",
-    "Workspaces",
-    "Split View",
-    "Sekme ve Pencere",
-    "Gezinme ve Adres Çubuğu",
-    "Sayfa ve Görünüm",
-    "Arama ve Düzenleme",
-    "Yer İmleri ve Geçmiş",
-    "Araçlar ve İndirmeler",
-    "Diğer",
-  ];
-
-  const DEVTOOLS_IDS = new Set([
-    "key_viewSource",
-    "key_browserToolbox",
-    "key_toggleToolbox",
-    "key_toggleToolboxF12",
-    "key_browserConsole",
-    "key_webconsole",
-    "key_inspector",
-    "key_netmonitor",
-    "key_responsiveDesignMode",
-    "key_dom",
-    "key_jsdebugger",
-    "key_accessibility",
-    "key_performance",
-    "key_styleeditor",
-    "key_storage",
-  ]);
-
-  const GROUP_RULES = [
-    [
-      "Zen Browser",
-      "Compact Mode",
-      new Set(["zen-compact-mode-toggle", "zen-compact-mode-show-sidebar"]),
-    ],
-    [
-      "Zen Browser",
-      "Workspaces",
-      new Set(["zen-close-all-unpinned-tabs"]),
-    ],
-    [
-      "Zen Browser",
-      "Split View",
-      new Set(["zen-new-empty-split-view"]),
-    ],
-    [
-      "Tarayıcı (Firefox)",
-      "Sekme ve Pencere",
-      new Set([
-        "key_selectTab1",
-        "key_selectTab2",
-        "key_selectTab3",
-        "key_selectTab4",
-        "key_selectTab5",
-        "key_selectTab6",
-        "key_selectTab7",
-        "key_selectTab8",
-        "key_selectLastTab",
-        "key_newNavigatorTab",
-        "key_close",
-        "key_restoreLastClosedTabOrWindowOrSession",
-        "key_showAllTabs",
-        "key_searchTabs",
-        "key_toggleMute",
-        "key_newNavigator",
-        "key_closeWindow",
-        "key_privatebrowsing",
-        "key_quitApplication",
-      ]),
-    ],
-    [
-      "Tarayıcı (Firefox)",
-      "Gezinme ve Adres Çubuğu",
-      new Set([
-        "focusURLBar",
-        "focusURLBar2",
-        "goHome",
-        "goBackKb",
-        "goBackKb2",
-        "goForwardKb",
-        "goForwardKb2",
-        "key_reload",
-        "key_reload2",
-        "key_reload_skip_cache",
-        "key_reload_skip_cache2",
-        "key_search",
-        "key_search2",
-      ]),
-    ],
-    [
-      "Tarayıcı (Firefox)",
-      "Sayfa ve Görünüm",
-      new Set([
-        "key_fullZoomEnlarge",
-        "key_fullZoomReduce",
-        "key_fullZoomReset",
-        "key_enterFullScreen",
-        "key_exitFullScreen",
-        "key_toggleReaderMode",
-        "key_togglePictureInPicture",
-        "toggleSidebarKb",
-        "viewGenaiChatSidebarKb",
-        "key_savePage",
-        "printKb",
-        "key_screenshot",
-        "key_viewInfo",
-      ]),
-    ],
-    [
-      "Tarayıcı (Firefox)",
-      "Arama ve Düzenleme",
-      new Set([
-        "key_find",
-        "key_findAgain",
-        "key_findAgain2",
-        "key_findPrevious",
-        "key_findPrevious2",
-        "key_selectAll",
-        "key_copy",
-        "key_cut",
-        "key_paste",
-        "key_undo",
-        "key_redo",
-        "key_delete",
-        "key_switchTextDirection",
-      ]),
-    ],
-    [
-      "Tarayıcı (Firefox)",
-      "Yer İmleri ve Geçmiş",
-      new Set([
-        "viewBookmarksSidebarKb",
-        "viewBookmarksToolbarKb",
-        "addBookmarkAsKb",
-        "manBookmarkKb",
-        "key_gotoHistory",
-        "showAllHistoryKb",
-      ]),
-    ],
-    [
-      "Tarayıcı (Firefox)",
-      "Araçlar ve İndirmeler",
-      new Set([
-        "key_openAddons",
-        "key_openDownloads",
-        "key_sanitize",
-        "key_aboutProcesses",
-      ]),
-    ],
-  ];
 
   function buildMenuLookup(win) {
     const map = new Map();
@@ -348,48 +344,6 @@
     return map;
   }
 
-  function classifyShortcut(key, keysetId, menuInfo) {
-    const id = key.id || "";
-    const lowerKeyset = String(keysetId || "").toLowerCase();
-
-    if (id.startsWith("ext-key-id-") || lowerKeyset.includes("ext")) {
-      return { mainGroup: "Eklentiler", group: "" };
-    }
-    if (DEVTOOLS_IDS.has(id) || lowerKeyset.includes("devtools")) {
-      return { mainGroup: "Geliştirici Araçları", group: "" };
-    }
-    for (const [mainGroup, group, idSet] of GROUP_RULES) {
-      if (idSet.has(id)) {
-        return { mainGroup, group };
-      }
-    }
-    if (id.startsWith("zen-workspace-")) {
-      return { mainGroup: "Zen Browser", group: "Workspaces" };
-    }
-    if (id.startsWith("zen-split-view-")) {
-      return { mainGroup: "Zen Browser", group: "Split View" };
-    }
-    if (id.startsWith("zen-") || lowerKeyset === "zenkeyset") {
-      return { mainGroup: "Zen Browser", group: "Diğer" };
-    }
-    if (menuInfo?.menuLabel) {
-      return { mainGroup: "Tarayıcı (Firefox)", group: menuInfo.menuLabel };
-    }
-    return { mainGroup: "Diğer", group: "" };
-  }
-
-  function mainGroupSortIndex(name) {
-    const idx = MAIN_GROUP_ORDER.indexOf(name);
-    return idx !== -1 ? idx : MAIN_GROUP_ORDER.length;
-  }
-
-  function subGroupSortIndex(name) {
-    if (!name) return -1;
-    const idx = SUBGROUP_ORDER.indexOf(name);
-    if (idx !== -1) return idx;
-    return SUBGROUP_ORDER.length - 1;
-  }
-
   function keyActionDescription(key) {
     return (
       key.getAttribute("data-l10n-id") ||
@@ -399,14 +353,12 @@
     );
   }
 
-  function menuLabel(key, win, description) {
-    return keyDescription(key, win) + " — " + (description || keyActionDescription(key)) + " (" + key.id + ")";
-  }
-
-  function collectShortcuts() {
-    const selection = readSelection();
+  function collectShortcuts(selection, locale) {
+    const activeSelection = selection instanceof Set ? selection : new Set();
+    const lang = locale || getResolvedLocale();
     const byId = new Map();
     const menuLookup = new Map();
+
     for (const win of windows()) {
       for (const [keyId, info] of buildMenuLookup(win)) {
         if (!menuLookup.has(keyId)) menuLookup.set(keyId, info);
@@ -421,50 +373,133 @@
         const keysetId = key.closest("keyset")?.id || "";
         const menuInfo = menuLookup.get(key.id);
         const description = menuInfo?.itemLabel || keyActionDescription(key);
-        const { mainGroup, group } = classifyShortcut(key, keysetId, menuInfo);
+        const shortcut = keyDescription(key, win, lang);
+        const classified = Shared.classifyShortcut(key.id, keysetId, menuInfo?.menuLabel);
+        const mainGroup = I18n.getMainGroupLabel(lang, classified.mainGroupId);
+        const group = classified.groupId
+          ? I18n.getSubGroupLabel(lang, classified.groupId, classified.customGroupLabel)
+          : "";
         return {
           id: key.id,
-          shortcut: keyDescription(key, win),
+          shortcut,
           description,
-          label: menuLabel(key, win, description),
+          label: `${shortcut} — ${description} (${key.id})`,
+          mainGroupId: classified.mainGroupId,
+          groupId: classified.groupId,
+          customGroupLabel: classified.customGroupLabel,
           mainGroup,
           group,
           keyset: keysetId,
-          active: selection.has(key.id),
-          checked: selection.has(key.id),
+          active: activeSelection.has(key.id),
+          checked: activeSelection.has(key.id),
         };
       })
       .sort((a, b) => {
-        const mainDiff = mainGroupSortIndex(a.mainGroup) - mainGroupSortIndex(b.mainGroup);
+        const mainDiff =
+          Shared.mainGroupSortIndex(a.mainGroupId) - Shared.mainGroupSortIndex(b.mainGroupId);
         if (mainDiff !== 0) return mainDiff;
-        const subDiff = subGroupSortIndex(a.group) - subGroupSortIndex(b.group);
+        const subDiff = Shared.subGroupSortIndex(a.groupId) - Shared.subGroupSortIndex(b.groupId);
         if (subDiff !== 0) return subDiff;
         if (a.group !== b.group) return a.group.localeCompare(b.group);
         return a.label.localeCompare(b.label);
       });
   }
 
+  function buildButtonTooltip(
+    siteInfo,
+    globalEnabled,
+    siteConfig,
+    activeSelection,
+    toggleShortcut,
+    locale
+  ) {
+    const lang = locale || getResolvedLocale();
+    if (!globalEnabled) {
+      return I18n.t(lang, "tooltipGlobalPaused");
+    }
+    if (!siteInfo.supported) {
+      return I18n.t(lang, "tooltipUnsupported", { site: siteInfo.label });
+    }
+    const shortcutSuffix = toggleShortcut ? ` (${toggleShortcut})` : "";
+    if (!siteConfig.enabled) {
+      return I18n.t(lang, "tooltipSitePaused", {
+        site: siteInfo.label,
+        shortcutSuffix,
+      });
+    }
+    if (activeSelection.size > 0) {
+      return I18n.t(lang, "tooltipSiteActive", {
+        site: siteInfo.label,
+        count: activeSelection.size,
+        shortcutSuffix,
+      });
+    }
+    return I18n.t(lang, "tooltipSiteNoActive", {
+      site: siteInfo.label,
+      shortcutSuffix,
+    });
+  }
+
+  function syncWindow(win, preloaded) {
+    if (!win) return;
+    const sitesMap = preloaded?.sitesMap ?? readSitesMap();
+    const globalEnabled = preloaded?.globalEnabled ?? isGlobalEnabled();
+    const toggleShortcut = preloaded?.toggleShortcut ?? readToggleShortcut();
+    const locale = preloaded?.locale ?? getResolvedLocale();
+    const siteInfo = getSiteInfo(win, locale);
+    const siteConfig = siteInfo.supported
+      ? Shared.getSiteConfig(sitesMap, siteInfo.key)
+      : { enabled: false, shortcuts: new Set() };
+
+    const siteActive = globalEnabled && siteInfo.supported && siteConfig.enabled;
+    const activeSelection = siteActive ? siteConfig.shortcuts : new Set();
+
+    applyToWindow(win, activeSelection);
+
+    const winDoc = win.document;
+    const winButton = winDoc?.getElementById(BUTTON_ID);
+    if (winButton) {
+      winButton.setAttribute("data-enabled", siteActive ? "true" : "false");
+      winButton.setAttribute("data-global-paused", globalEnabled ? "false" : "true");
+      winButton.setAttribute(
+        "tooltiptext",
+        buildButtonTooltip(
+          siteInfo,
+          globalEnabled,
+          siteConfig,
+          activeSelection,
+          toggleShortcut,
+          locale
+        )
+      );
+    }
+
+    const winFrame = winDoc?.getElementById(FRAME_ID);
+    if (winFrame) {
+      winFrame.setAttribute("title", I18n.t(locale, "frameTitle"));
+    }
+  }
+
   function syncAllWindows() {
-    const selection = readSelection();
-    const enabled = isEnabled();
-    const activeSelection = enabled ? selection : new Set();
-    const buttonEnabled = enabled && selection.size > 0;
+    const preloaded = {
+      sitesMap: readSitesMap(),
+      globalEnabled: isGlobalEnabled(),
+      toggleShortcut: readToggleShortcut(),
+      locale: getResolvedLocale(),
+    };
     for (const win of windows()) {
-      applyToWindow(win, activeSelection);
-      const winButton = win.document.getElementById(BUTTON_ID);
-      if (winButton) {
-        winButton.setAttribute("tooltiptext", "Web sayfasına bırakılacak kısayolları seç");
-        winButton.setAttribute("data-enabled", buttonEnabled ? "true" : "false");
-      }
+      syncWindow(win, preloaded);
     }
   }
 
   ensureChromeStylesheet();
 
+  const initialLocale = getResolvedLocale();
+
   const button = doc.createXULElement("toolbarbutton");
   button.id = BUTTON_ID;
   button.setAttribute("label", "⌨");
-  button.setAttribute("tooltiptext", "Web sayfasına bırakılacak kısayolları seç");
+  button.setAttribute("tooltiptext", I18n.t(initialLocale, "frameTitle"));
   button.setAttribute("data-enabled", "false");
 
   const panel = doc.createXULElement("panel");
@@ -476,105 +511,162 @@
 
   const frame = doc.createElementNS(XHTML_NS, "iframe");
   frame.id = FRAME_ID;
-  frame.setAttribute("title", "Kısayol paylaşımı");
+  frame.setAttribute("title", I18n.t(initialLocale, "frameTitle"));
   panel.appendChild(frame);
 
   const attachedDocs = new WeakSet();
   let isListening = false;
+  let toastHideTimer = 0;
 
-  function formatKeyboardEvent(event) {
-    const pureModifiers = new Set(["Control", "Alt", "Shift", "Meta", "AltGraph", "OS"]);
-    if (pureModifiers.has(event.key)) {
-      return null;
+  function showToast(text, state = "on") {
+    let toast = doc.getElementById(TOAST_ID);
+    if (!toast) {
+      toast = doc.createElementNS(XHTML_NS, "div");
+      toast.id = TOAST_ID;
+      toast.setAttribute("role", "status");
+      toast.setAttribute("aria-live", "polite");
+      const dot = doc.createElementNS(XHTML_NS, "span");
+      dot.className = "wsh-toast-dot";
+      const textSpan = doc.createElementNS(XHTML_NS, "span");
+      textSpan.className = "wsh-toast-text";
+      toast.append(dot, textSpan);
+      const toastHost = doc.getElementById("mainPopupSet")?.parentNode || doc.documentElement;
+      toastHost.appendChild(toast);
     }
 
-    const parts = [];
-    if (event.ctrlKey) parts.push("Ctrl");
-    if (event.altKey) parts.push("Alt");
-    if (event.shiftKey) parts.push("Shift");
-    if (event.metaKey) parts.push("Meta");
-
-    const specialKeys = {
-      ArrowLeft: "LEFT",
-      ArrowRight: "RIGHT",
-      ArrowUp: "UP",
-      ArrowDown: "DOWN",
-      Delete: "DELETE",
-      Backspace: "BACK",
-      Tab: "TAB",
-      Escape: "ESCAPE",
-      Home: "HOME",
-      End: "END",
-      PageUp: "PAGE UP",
-      PageDown: "PAGE DOWN",
-      Insert: "INSERT",
-      Enter: "RETURN",
-      " ": "SPACE",
-    };
-
-    let keyPart = specialKeys[event.key] || "";
-    if (!keyPart) {
-      if (/^F\d{1,2}$/i.test(event.key)) {
-        keyPart = event.key.toUpperCase();
-      } else if (event.key.length === 1) {
-        keyPart = event.key.toUpperCase();
-      } else if (!event.shiftKey && /^Digit[0-9]$/.test(event.code)) {
-        keyPart = event.code.slice(5);
-      } else if (/^Key[A-Z]$/.test(event.code)) {
-        keyPart = event.code.slice(3);
-      } else {
-        keyPart = event.key.toUpperCase();
-      }
+    const textEl = toast.querySelector(".wsh-toast-text");
+    if (textEl) {
+      textEl.textContent = text;
     }
+    toast.setAttribute("data-state", state);
+    toast.removeAttribute("hidden");
+    toast.setAttribute("data-visible", "true");
 
-    if (keyPart) parts.push(keyPart);
-    return parts.length ? parts.join("+") : null;
+    window.clearTimeout(toastHideTimer);
+    toastHideTimer = window.setTimeout(() => {
+      toast.setAttribute("data-visible", "false");
+    }, 1800);
   }
 
-  function parsePopupPayload(raw) {
-    let parsed = raw;
-    if (typeof raw === "string") {
-      try {
-        parsed = JSON.parse(raw);
-      } catch (_) {
-        return null;
+  function toggleCurrentSiteEnabled({ showToast: shouldShowToast = false } = {}) {
+    const locale = getResolvedLocale();
+    const siteInfo = getSiteInfo(window, locale);
+    const globalEnabled = isGlobalEnabled();
+
+    if (!siteInfo.supported || !siteInfo.key) {
+      if (shouldShowToast) {
+        showToast(I18n.t(locale, "toastUnsupported", { site: siteInfo.label }), "warn");
       }
-    }
-    if (!parsed || typeof parsed !== "object" || parsed.source !== POPUP_SOURCE) {
       return null;
     }
-    return parsed;
+
+    const sitesMap = readSitesMap();
+    const siteConfig = Shared.getSiteConfig(sitesMap, siteInfo.key);
+    const nextEnabled = !siteConfig.enabled;
+    sitesMap[siteInfo.key] = {
+      enabled: nextEnabled,
+      shortcuts: [...siteConfig.shortcuts],
+    };
+    saveSitesMap(sitesMap);
+    syncAllWindows();
+    if (panel.state === "open" || panel.state === "showing") {
+      postState();
+    }
+    if (shouldShowToast) {
+      const globalSuffix = globalEnabled ? "" : I18n.t(locale, "toastGlobalOffSuffix");
+      const toastKey = nextEnabled ? "toastSiteOn" : "toastSitePaused";
+      const toastState = !globalEnabled ? "warn" : nextEnabled ? "on" : "off";
+      showToast(
+        I18n.t(locale, toastKey, { site: siteInfo.label, globalSuffix }),
+        toastState
+      );
+    }
+    return nextEnabled;
   }
 
   function handlePopupMessage(msg) {
     const { type } = msg;
     if (type === "ready") {
       postState();
-    } else if (type === "set-master") {
-      Services.prefs.setBoolPref(MASTER_PREF, Boolean(msg.enabled));
+    } else if (type === "set-global-enabled" || type === "set-master") {
+      setGlobalEnabled(Boolean(msg.enabled));
+      syncAllWindows();
+      postState();
+    } else if (type === "toggle-site-via-shortcut") {
+      toggleCurrentSiteEnabled({ showToast: true });
+    } else if (type === "set-locale") {
+      saveLocalePref(msg.locale);
+      syncAllWindows();
+      postState();
+    } else if (type === "set-site-enabled") {
+      const currentSiteInfo = getSiteInfo(window);
+      const targetSiteKey =
+        typeof msg.siteKey === "string" && msg.siteKey
+          ? msg.siteKey
+          : currentSiteInfo.supported
+            ? currentSiteInfo.key
+            : null;
+      if (!targetSiteKey) return;
+      const sitesMap = readSitesMap();
+      const currentConfig = Shared.getSiteConfig(sitesMap, targetSiteKey);
+      sitesMap[targetSiteKey] = {
+        enabled: Boolean(msg.enabled),
+        shortcuts: [...currentConfig.shortcuts],
+      };
+      saveSitesMap(sitesMap);
       syncAllWindows();
       postState();
     } else if (type === "toggle-shortcut") {
       const id = msg.id;
       if (typeof id !== "string" || !id) return;
+      const siteInfo = getSiteInfo(window);
+      if (!siteInfo.supported || !siteInfo.key) return;
       const nextActive = typeof msg.active === "boolean" ? msg.active : Boolean(msg.checked);
-      const next = readSelection();
-      if (nextActive) next.add(id);
-      else next.delete(id);
-      saveSelection(next);
+      const sitesMap = readSitesMap();
+      const siteConfig = Shared.getSiteConfig(sitesMap, siteInfo.key);
+      if (nextActive) siteConfig.shortcuts.add(id);
+      else siteConfig.shortcuts.delete(id);
+      sitesMap[siteInfo.key] = {
+        enabled: siteConfig.enabled,
+        shortcuts: [...siteConfig.shortcuts],
+      };
+      saveSitesMap(sitesMap);
       syncAllWindows();
       postState();
     } else if (type === "set-shortcuts-bulk") {
       if (!Array.isArray(msg.ids)) return;
+      const siteInfo = getSiteInfo(window);
+      if (!siteInfo.supported || !siteInfo.key) return;
       const nextActive = typeof msg.active === "boolean" ? msg.active : Boolean(msg.checked);
-      const next = readSelection();
+      const sitesMap = readSitesMap();
+      const siteConfig = Shared.getSiteConfig(sitesMap, siteInfo.key);
       for (const id of msg.ids) {
         if (typeof id === "string" && id) {
-          if (nextActive) next.add(id);
-          else next.delete(id);
+          if (nextActive) siteConfig.shortcuts.add(id);
+          else siteConfig.shortcuts.delete(id);
         }
       }
-      saveSelection(next);
+      sitesMap[siteInfo.key] = {
+        enabled: siteConfig.enabled,
+        shortcuts: [...siteConfig.shortcuts],
+      };
+      saveSitesMap(sitesMap);
+      syncAllWindows();
+      postState();
+    } else if (type === "delete-site") {
+      if (typeof msg.siteKey !== "string" || !msg.siteKey) return;
+      const sitesMap = readSitesMap();
+      if (Object.prototype.hasOwnProperty.call(sitesMap, msg.siteKey)) {
+        delete sitesMap[msg.siteKey];
+        saveSitesMap(sitesMap);
+        syncAllWindows();
+      }
+      postState();
+    } else if (type === "set-toggle-shortcut") {
+      const nextShortcut = typeof msg.shortcut === "string" ? msg.shortcut.trim() : "";
+      if (!saveToggleShortcut(nextShortcut)) {
+        return;
+      }
       syncAllWindows();
       postState();
     } else if (type === "copy-text") {
@@ -602,9 +694,9 @@
     }
     if (!targetDoc || attachedDocs.has(targetDoc)) return;
     attachedDocs.add(targetDoc);
-    targetDoc.addEventListener(POPUP_EVENT, (event) => {
+    targetDoc.addEventListener(Shared.POPUP_EVENT, (event) => {
       event.preventDefault();
-      const msg = parsePopupPayload(event.detail);
+      const msg = Shared.parseProtocolPayload(event.detail, Shared.POPUP_SOURCE);
       if (msg) handlePopupMessage(msg);
     });
   }
@@ -622,9 +714,9 @@
       return false;
     }
 
-    const serialized = JSON.stringify({ source: HOST_SOURCE, ...payload });
+    const serialized = JSON.stringify({ source: Shared.HOST_SOURCE, ...payload });
     try {
-      const ev = new targetWin.CustomEvent(HOST_EVENT, {
+      const ev = new targetWin.CustomEvent(Shared.HOST_EVENT, {
         detail: serialized,
         cancelable: true,
       });
@@ -646,10 +738,28 @@
   }
 
   function postState() {
+    const localePref = readLocalePref();
+    const locale = I18n.resolveLocale(localePref);
+    const globalEnabled = isGlobalEnabled();
+    const sitesMap = readSitesMap();
+    const siteInfo = getSiteInfo(window, locale);
+    const siteConfig = siteInfo.supported
+      ? Shared.getSiteConfig(sitesMap, siteInfo.key)
+      : { enabled: false, shortcuts: new Set() };
+
     postToFrame({
       type: "state",
-      enabled: isEnabled(),
-      shortcuts: collectShortcuts(),
+      localePref,
+      locale,
+      globalEnabled,
+      enabled: globalEnabled && siteInfo.supported && siteConfig.enabled,
+      siteKey: siteInfo.key,
+      siteLabel: siteInfo.label,
+      siteSupported: siteInfo.supported,
+      siteEnabled: siteConfig.enabled,
+      toggleShortcut: readToggleShortcut(),
+      savedSites: Shared.buildSavedSitesList(sitesMap, siteInfo.key),
+      shortcuts: collectShortcuts(siteConfig.shortcuts, locale),
     });
   }
 
@@ -720,33 +830,54 @@
     button.removeAttribute("open");
     wasOpenOnMouseDown = false;
     isListening = false;
+    postToFrame({ type: "cancel-listening" });
   });
 
   function onHostKeydown(event) {
-    if (!isListening || panel.state !== "open") {
+    if (event.isComposing) {
       return;
     }
-    event.preventDefault();
-    event.stopPropagation();
 
-    if (
-      event.key === "Escape" &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      !event.metaKey
-    ) {
+    if (isListening && panel.state === "open") {
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (
+        event.key === "Escape" &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.metaKey
+      ) {
+        isListening = false;
+        postToFrame({ type: "cancel-listening" });
+        return;
+      }
+
+      const combo = Shared.formatKeyboardEvent(event);
+      if (!combo) {
+        return;
+      }
       isListening = false;
-      postToFrame({ type: "cancel-listening" });
+      postToFrame({ type: "captured-shortcut", shortcut: combo });
       return;
     }
 
-    const combo = formatKeyboardEvent(event);
-    if (!combo) {
-      return;
+    if (!isListening) {
+      const toggleShortcut = readToggleShortcut();
+      if (!toggleShortcut) {
+        return;
+      }
+      const combo = Shared.formatKeyboardEvent(event);
+      if (combo && combo === toggleShortcut) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        if (!event.repeat) {
+          toggleCurrentSiteEnabled({ showToast: true });
+        }
+      }
     }
-    isListening = false;
-    postToFrame({ type: "captured-shortcut", shortcut: combo });
   }
 
   window.addEventListener("keydown", onHostKeydown, true);
@@ -755,13 +886,99 @@
     if (event.origin && event.origin !== "null" && !event.origin.startsWith("chrome://")) {
       return;
     }
-    const msg = parsePopupPayload(event.data);
+    const msg = Shared.parseProtocolPayload(event.data, Shared.POPUP_SOURCE);
     if (!msg) return;
     attachFrameDocument();
     handlePopupMessage(msg);
   }
 
   window.addEventListener("message", onMessage);
+
+  function handleWindowContextChange() {
+    syncWindow(window);
+    if (panel.state === "open" || panel.state === "showing") {
+      postState();
+    }
+  }
+
+  let attachedTabContainer = null;
+  let attachedTabPanels = null;
+  let progressListenerRegistered = false;
+
+  function onTabPanelsFocus() {
+    handleWindowContextChange();
+  }
+
+  const progressListener = {
+    onLocationChange(aWebProgress) {
+      if (aWebProgress && !aWebProgress.isTopLevel) {
+        return;
+      }
+      handleWindowContextChange();
+    },
+    onStateChange() {},
+    onProgressChange() {},
+    onStatusChange() {},
+    onSecurityChange() {},
+    onContentBlockingEvent() {},
+  };
+  try {
+    if (typeof ChromeUtils?.generateQI === "function") {
+      progressListener.QueryInterface = ChromeUtils.generateQI([
+        "nsIWebProgressListener",
+        "nsISupportsWeakReference",
+      ]);
+    }
+  } catch (_) {}
+
+  function attachBrowserListeners() {
+    const browser = window.gBrowser;
+    if (!browser) return false;
+
+    if (!attachedTabContainer && browser.tabContainer) {
+      attachedTabContainer = browser.tabContainer;
+      attachedTabContainer.addEventListener("TabSelect", handleWindowContextChange);
+    }
+    if (!attachedTabPanels && browser.tabpanels) {
+      attachedTabPanels = browser.tabpanels;
+      attachedTabPanels.addEventListener("focus", onTabPanelsFocus, true);
+    }
+    if (!progressListenerRegistered && typeof browser.addProgressListener === "function") {
+      try {
+        browser.addProgressListener(progressListener);
+        progressListenerRegistered = true;
+      } catch (error) {
+        console.warn("[Web Shortcut Handoff] Failed to register progress listener:", error);
+      }
+    }
+    return Boolean(attachedTabContainer || attachedTabPanels || progressListenerRegistered);
+  }
+
+  function onWindowLoad() {
+    attachBrowserListeners();
+    syncWindow(window);
+  }
+
+  if (!attachBrowserListeners()) {
+    window.addEventListener("load", onWindowLoad, { once: true });
+  }
+
+  const prefObserver = {
+    observe() {
+      if (isUpdatingPrefs) return;
+      syncWindow(window);
+      if (panel.state === "open" || panel.state === "showing") {
+        postState();
+      }
+    },
+  };
+  let prefObserverRegistered = false;
+  try {
+    Services.prefs.addObserver(Shared.PREF_BRANCH, prefObserver);
+    prefObserverRegistered = true;
+  } catch (error) {
+    console.warn("[Web Shortcut Handoff] Failed to register pref observer:", error);
+  }
 
   const keysetObserver = new window.MutationObserver((mutations) => {
     let foundNewKeyset = false;
@@ -773,7 +990,7 @@
       }
     }
     if (foundNewKeyset) {
-      applyToWindow(window, isEnabled() ? readSelection() : new Set());
+      syncWindow(window);
     }
   });
   for (const target of [doc, doc.documentElement, doc.body]) {
@@ -784,9 +1001,32 @@
 
   function cleanup() {
     isListening = false;
+    window.clearTimeout(toastHideTimer);
+    window.removeEventListener("load", onWindowLoad);
     keysetObserver.disconnect();
+    if (attachedTabContainer) {
+      attachedTabContainer.removeEventListener("TabSelect", handleWindowContextChange);
+      attachedTabContainer = null;
+    }
+    if (attachedTabPanels) {
+      attachedTabPanels.removeEventListener("focus", onTabPanelsFocus, true);
+      attachedTabPanels = null;
+    }
+    if (progressListenerRegistered) {
+      try {
+        window.gBrowser?.removeProgressListener?.(progressListener);
+      } catch (_) {}
+      progressListenerRegistered = false;
+    }
+    if (prefObserverRegistered) {
+      try {
+        Services.prefs.removeObserver(Shared.PREF_BRANCH, prefObserver);
+      } catch (_) {}
+      prefObserverRegistered = false;
+    }
     window.removeEventListener("keydown", onHostKeydown, true);
     window.removeEventListener("message", onMessage);
+    doc.getElementById(TOAST_ID)?.remove();
     panel.remove();
     button.remove();
     if (window.__webShortcutHandoffCleanup === cleanup) {
@@ -797,19 +1037,6 @@
   window.__webShortcutHandoffCleanup = cleanup;
   if (typeof window.addUnloadListener === "function") {
     window.addUnloadListener(cleanup);
-  }
-
-  // Migrate the prior all-or-nothing toggle to the original five shortcuts.
-  if (!Services.prefs.prefHasUserValue(PREF) && Services.prefs.getBoolPref(LEGACY_PREF, false)) {
-    const legacySelection = [
-      "key_close",
-      "key_newNavigatorTab",
-      "key_newNavigator",
-      "printKb",
-      "key_privatebrowsing",
-    ];
-    saveSelection(new Set(legacySelection));
-    Services.prefs.setBoolPref(MASTER_PREF, true);
   }
 
   syncAllWindows();
