@@ -1,4 +1,4 @@
-# Web Shortcut Handoff
+# sine-web-shortcut-handoff
 
 A Sine mod for Zen Browser that lets you choose which browser keyboard shortcuts are handed to web pages.
 

@@ -480,6 +480,56 @@
   panel.appendChild(frame);
 
   const attachedDocs = new WeakSet();
+  let isListening = false;
+
+  function formatKeyboardEvent(event) {
+    const pureModifiers = new Set(["Control", "Alt", "Shift", "Meta", "AltGraph", "OS"]);
+    if (pureModifiers.has(event.key)) {
+      return null;
+    }
+
+    const parts = [];
+    if (event.ctrlKey) parts.push("Ctrl");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey) parts.push("Shift");
+    if (event.metaKey) parts.push("Meta");
+
+    const specialKeys = {
+      ArrowLeft: "LEFT",
+      ArrowRight: "RIGHT",
+      ArrowUp: "UP",
+      ArrowDown: "DOWN",
+      Delete: "DELETE",
+      Backspace: "BACK",
+      Tab: "TAB",
+      Escape: "ESCAPE",
+      Home: "HOME",
+      End: "END",
+      PageUp: "PAGE UP",
+      PageDown: "PAGE DOWN",
+      Insert: "INSERT",
+      Enter: "RETURN",
+      " ": "SPACE",
+    };
+
+    let keyPart = specialKeys[event.key] || "";
+    if (!keyPart) {
+      if (/^F\d{1,2}$/i.test(event.key)) {
+        keyPart = event.key.toUpperCase();
+      } else if (event.key.length === 1) {
+        keyPart = event.key.toUpperCase();
+      } else if (!event.shiftKey && /^Digit[0-9]$/.test(event.code)) {
+        keyPart = event.code.slice(5);
+      } else if (/^Key[A-Z]$/.test(event.code)) {
+        keyPart = event.code.slice(3);
+      } else {
+        keyPart = event.key.toUpperCase();
+      }
+    }
+
+    if (keyPart) parts.push(keyPart);
+    return parts.length ? parts.join("+") : null;
+  }
 
   function parsePopupPayload(raw) {
     let parsed = raw;
@@ -536,6 +586,8 @@
       } catch (error) {
         console.warn("[Web Shortcut Handoff] Failed to copy JSON to clipboard:", error);
       }
+    } else if (type === "set-listening") {
+      isListening = Boolean(msg.listening);
     } else if (type === "close") {
       panel.hidePopup();
     }
@@ -667,7 +719,37 @@
   panel.addEventListener("popuphidden", () => {
     button.removeAttribute("open");
     wasOpenOnMouseDown = false;
+    isListening = false;
   });
+
+  function onHostKeydown(event) {
+    if (!isListening || panel.state !== "open") {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (
+      event.key === "Escape" &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.metaKey
+    ) {
+      isListening = false;
+      postToFrame({ type: "cancel-listening" });
+      return;
+    }
+
+    const combo = formatKeyboardEvent(event);
+    if (!combo) {
+      return;
+    }
+    isListening = false;
+    postToFrame({ type: "captured-shortcut", shortcut: combo });
+  }
+
+  window.addEventListener("keydown", onHostKeydown, true);
 
   function onMessage(event) {
     if (event.origin && event.origin !== "null" && !event.origin.startsWith("chrome://")) {
@@ -701,7 +783,9 @@
   }
 
   function cleanup() {
+    isListening = false;
     keysetObserver.disconnect();
+    window.removeEventListener("keydown", onHostKeydown, true);
     window.removeEventListener("message", onMessage);
     panel.remove();
     button.remove();

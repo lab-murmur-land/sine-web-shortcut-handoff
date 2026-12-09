@@ -8,6 +8,7 @@
   const countBadge = document.getElementById("web-shortcut-handoff-count");
   const pausedBanner = document.getElementById("web-shortcut-handoff-paused");
   const searchInput = document.getElementById("web-shortcut-handoff-search");
+  const listenBtn = document.getElementById("web-shortcut-handoff-listen");
   const selectAllToggle = document.getElementById("web-shortcut-handoff-select-all");
   const setActiveBtn = document.getElementById("web-shortcut-handoff-set-active");
   const setPassiveBtn = document.getElementById("web-shortcut-handoff-set-passive");
@@ -284,6 +285,8 @@
   const collapsedSubGroups = new Set();
   let hasReceivedState = false;
   let copyResetTimer = 0;
+  let isListening = false;
+  const defaultSearchPlaceholder = searchInput.placeholder;
 
   const isDirectStandalone =
     window.location.protocol !== "chrome:" &&
@@ -353,6 +356,12 @@
     } else if (type === "focus-search") {
       searchInput.focus();
       searchInput.select();
+    } else if (type === "captured-shortcut") {
+      if (typeof msg.shortcut === "string" && msg.shortcut) {
+        applyCapturedShortcut(msg.shortcut);
+      }
+    } else if (type === "cancel-listening") {
+      setListening(false, { notifyHost: false });
     }
   }
 
@@ -627,7 +636,88 @@
     send({ type: "set-master", enabled: state.enabled });
   });
 
+  function formatKeyboardEvent(event) {
+    const pureModifiers = new Set(["Control", "Alt", "Shift", "Meta", "AltGraph", "OS"]);
+    if (pureModifiers.has(event.key)) {
+      return null;
+    }
+
+    const parts = [];
+    if (event.ctrlKey) parts.push("Ctrl");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey) parts.push("Shift");
+    if (event.metaKey) parts.push("Meta");
+
+    const specialKeys = {
+      ArrowLeft: "LEFT",
+      ArrowRight: "RIGHT",
+      ArrowUp: "UP",
+      ArrowDown: "DOWN",
+      Delete: "DELETE",
+      Backspace: "BACK",
+      Tab: "TAB",
+      Escape: "ESCAPE",
+      Home: "HOME",
+      End: "END",
+      PageUp: "PAGE UP",
+      PageDown: "PAGE DOWN",
+      Insert: "INSERT",
+      Enter: "RETURN",
+      " ": "SPACE",
+    };
+
+    let keyPart = specialKeys[event.key] || "";
+    if (!keyPart) {
+      if (/^F\d{1,2}$/i.test(event.key)) {
+        keyPart = event.key.toUpperCase();
+      } else if (event.key.length === 1) {
+        keyPart = event.key.toUpperCase();
+      } else if (!event.shiftKey && /^Digit[0-9]$/.test(event.code)) {
+        keyPart = event.code.slice(5);
+      } else if (/^Key[A-Z]$/.test(event.code)) {
+        keyPart = event.code.slice(3);
+      } else {
+        keyPart = event.key.toUpperCase();
+      }
+    }
+
+    if (keyPart) parts.push(keyPart);
+    return parts.length ? parts.join("+") : null;
+  }
+
+  function setListening(next, { notifyHost = true } = {}) {
+    isListening = Boolean(next);
+    listenBtn.classList.toggle("is-listening", isListening);
+    searchInput.classList.toggle("is-listening", isListening);
+    listenBtn.setAttribute("aria-pressed", String(isListening));
+    searchInput.placeholder = isListening ? "Tuşa basın… (Esc: iptal)" : defaultSearchPlaceholder;
+    listenBtn.title = isListening
+      ? "Dinlemeyi durdur (Esc)"
+      : "Tuşa basarak kısayol ara";
+    if (notifyHost) {
+      send({ type: "set-listening", listening: isListening });
+    }
+  }
+
+  function applyCapturedShortcut(combo) {
+    setListening(false, { notifyHost: true });
+    searchInput.value = combo;
+    renderList();
+    updateSelectAllState();
+    searchInput.focus();
+  }
+
+  listenBtn.addEventListener("click", () => {
+    setListening(!isListening);
+    if (isListening) {
+      searchInput.focus();
+    }
+  });
+
   searchInput.addEventListener("input", () => {
+    if (isListening) {
+      setListening(false);
+    }
     renderList();
     updateSelectAllState();
   });
@@ -696,8 +786,37 @@
     }, 1500);
   });
 
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!isListening) {
+        return;
+      }
+      if (
+        event.key === "Escape" &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.metaKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        setListening(false);
+        return;
+      }
+      const combo = formatKeyboardEvent(event);
+      event.preventDefault();
+      event.stopPropagation();
+      if (!combo) {
+        return;
+      }
+      applyCapturedShortcut(combo);
+    },
+    true
+  );
+
   window.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") {
+    if (isListening || event.key !== "Escape") {
       return;
     }
     if (searchInput.value) {

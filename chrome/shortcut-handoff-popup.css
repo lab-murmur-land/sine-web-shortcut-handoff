@@ -217,6 +217,53 @@ body {
   box-shadow: 0 0 0 2px rgba(22, 131, 59, 0.2);
 }
 
+.search-input.is-listening {
+  border-color: var(--accent);
+  background: var(--status-active-bg);
+  box-shadow: 0 0 0 2px rgba(22, 131, 59, 0.28);
+}
+
+.listen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.listen-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.listen-btn.is-listening {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  animation: listen-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes listen-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(22, 131, 59, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(22, 131, 59, 0.45);
+  }
+}
+
 .select-all-label {
   display: inline-flex;
   align-items: center;
