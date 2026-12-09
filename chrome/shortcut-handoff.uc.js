@@ -4,27 +4,36 @@
   const MASTER_PREF = "userChrome.reservedKeys.webCapture.enabled";
   const MARK = "data-codex-original-reserved";
   const BUTTON_ID = "zen-reserved-key-toggle";
-  const MENU_ID = BUTTON_ID + "-menu";
+  const PANEL_ID = BUTTON_ID + "-menu";
+  const FRAME_ID = "web-shortcut-handoff-frame";
   const XHTML_NS = "http://www.w3.org/1999/xhtml";
+  const HOST_SOURCE = "web-shortcut-handoff-host";
+  const POPUP_SOURCE = "web-shortcut-handoff-popup";
+  const HOST_EVENT = "WebShortcutHandoffHost";
+  const POPUP_EVENT = "WebShortcutHandoffPopup";
   const UI_URL = "chrome://sine/content/web-shortcut-handoff/chrome/shortcut-handoff.html";
   const CSS_URL = "chrome://sine/content/web-shortcut-handoff/chrome/shortcut-handoff.css";
+
   const doc = window.document;
   const nav = doc.getElementById("nav-bar");
   if (!nav) return;
 
-  // Clean up controls from previous versions before installing the panel button.
-  for (const id of ["zen-userchrome-load-probe", "zen-web-shortcuts-toggle", "zen-web-shortcuts-direct-toggle", BUTTON_ID, MENU_ID]) {
+  try {
+    window.__webShortcutHandoffCleanup?.();
+  } catch (_) {}
+
+  // Clean up controls from previous versions before installing the button and panel.
+  for (const id of [
+    "zen-userchrome-load-probe",
+    "zen-web-shortcuts-toggle",
+    "zen-web-shortcuts-direct-toggle",
+    BUTTON_ID,
+    PANEL_ID,
+  ]) {
     doc.getElementById(id)?.remove();
   }
 
-  let button, popup, panelRoot, masterToggle, search, listBox, emptyNotice;
-  let suppressNextCommand = false;
-
-  function htmlEl(tag) {
-    return doc.createElementNS(XHTML_NS, tag);
-  }
-
-  function ensureStylesheet() {
+  function ensureChromeStylesheet() {
     if (!window.windowUtils) return;
     try {
       const uri = Services.io.newURI(CSS_URL);
@@ -33,7 +42,7 @@
       } catch (_) {}
       window.windowUtils.loadSheet(uri, window.windowUtils.USER_SHEET);
     } catch (error) {
-      console.warn("[Web Shortcut Handoff] Could not load stylesheet:", error);
+      console.warn("[Web Shortcut Handoff] Failed to load chrome stylesheet:", error);
     }
   }
 
@@ -41,14 +50,14 @@
     const out = [];
     const e = Services.wm.getEnumerator("navigator:browser");
     while (e.hasMoreElements()) out.push(e.getNext());
-    return out;
+    return out.length ? out : [window];
   }
 
   function readSelection() {
     try {
       const value = Services.prefs.getStringPref(PREF, "[]");
       const parsed = JSON.parse(value);
-      return new Set(Array.isArray(parsed) ? parsed.filter(id => typeof id === "string") : []);
+      return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : []);
     } catch (_) {
       return new Set();
     }
@@ -69,7 +78,9 @@
   function keysIn(win) {
     const set = keyset(win);
     if (!set) return [];
-    return [...set.querySelectorAll("key[id]")].filter(key => key.hasAttribute("key") || key.hasAttribute("keycode"));
+    return [...set.querySelectorAll("key[id]")].filter(
+      (key) => key.hasAttribute("key") || key.hasAttribute("keycode")
+    );
   }
 
   function refreshKeyset(win) {
@@ -87,7 +98,10 @@
       const selected = selection.has(key.id);
       if (selected) {
         if (!key.hasAttribute(MARK)) {
-          key.setAttribute(MARK, key.hasAttribute("reserved") ? key.getAttribute("reserved") : "__absent__");
+          key.setAttribute(
+            MARK,
+            key.hasAttribute("reserved") ? key.getAttribute("reserved") : "__absent__"
+          );
         }
         key.setAttribute("reserved", "false");
         changed = true;
@@ -105,7 +119,15 @@
   function keyDescription(key, win) {
     const parts = [];
     const modifiers = (key.getAttribute("modifiers") || "").split(/[\s,]+/).filter(Boolean);
-    const names = { accel: "Ctrl", control: "Ctrl", ctrl: "Ctrl", alt: "Alt", shift: "Shift", meta: "Meta", os: "Meta" };
+    const names = {
+      accel: "Ctrl",
+      control: "Ctrl",
+      ctrl: "Ctrl",
+      alt: "Alt",
+      shift: "Shift",
+      meta: "Meta",
+      os: "Meta",
+    };
     for (const modifier of modifiers) {
       const name = names[modifier.toLowerCase()];
       if (name && !parts.includes(name)) parts.push(name);
@@ -114,7 +136,13 @@
     let stroke = key.getAttribute("key") || "";
     if (stroke) {
       const referenced = win.document.getElementById(stroke);
-      if (referenced) stroke = referenced.getAttribute("key") || referenced.getAttribute("keycode") || referenced.getAttribute("label") || stroke;
+      if (referenced) {
+        stroke =
+          referenced.getAttribute("key") ||
+          referenced.getAttribute("keycode") ||
+          referenced.getAttribute("label") ||
+          stroke;
+      }
     } else {
       stroke = key.getAttribute("keycode") || "";
     }
@@ -123,21 +151,21 @@
     return parts.length ? parts.join("+") : "Kısayolu tanımlı";
   }
 
-  function actionDescription(key) {
-    return key.getAttribute("data-l10n-id") || key.getAttribute("label") || key.getAttribute("command") || key.id;
+  function keyActionDescription(key) {
+    return (
+      key.getAttribute("data-l10n-id") ||
+      key.getAttribute("label") ||
+      key.getAttribute("command") ||
+      key.id
+    );
   }
 
   function menuLabel(key, win) {
-    return keyDescription(key, win) + " — " + actionDescription(key) + " (" + key.id + ")";
+    return keyDescription(key, win) + " — " + keyActionDescription(key) + " (" + key.id + ")";
   }
 
-  function populateMenu() {
+  function collectShortcuts() {
     const selection = readSelection();
-    const enabled = isEnabled();
-    listBox.textContent = "";
-    masterToggle.checked = enabled;
-    panelRoot.dataset.masterEnabled = enabled ? "true" : "false";
-
     const byId = new Map();
     for (const win of windows()) {
       for (const key of keysIn(win)) {
@@ -145,192 +173,278 @@
       }
     }
 
-    const entries = [...byId.values()].sort((a, b) => menuLabel(a.key, a.win).localeCompare(menuLabel(b.key, b.win)));
-    if (!entries.length) {
-      const empty = htmlEl("div");
-      empty.className = "shortcut-empty";
-      empty.textContent = "Kısayol bulunamadı";
-      listBox.appendChild(empty);
-      emptyNotice = null;
-      return;
-    }
-
-    for (const { key, win } of entries) {
-      const selected = selection.has(key.id);
-      const row = htmlEl("label");
-      row.className = selected ? "shortcut-item is-checked" : "shortcut-item";
-      row.dataset.search = menuLabel(key, win).toLocaleLowerCase();
-
-      const checkbox = htmlEl("input");
-      checkbox.type = "checkbox";
-      checkbox.className = "shortcut-item-checkbox";
-      checkbox.checked = selected;
-
-      const keyBadge = htmlEl("span");
-      keyBadge.className = "shortcut-item-key";
-      keyBadge.textContent = keyDescription(key, win);
-
-      const meta = htmlEl("span");
-      meta.className = "shortcut-item-meta";
-
-      const desc = htmlEl("span");
-      desc.className = "shortcut-item-desc";
-      desc.textContent = actionDescription(key);
-
-      const idSpan = htmlEl("span");
-      idSpan.className = "shortcut-item-id";
-      idSpan.textContent = key.id;
-
-      meta.append(desc, idSpan);
-      row.append(checkbox, keyBadge, meta);
-
-      checkbox.addEventListener("change", () => {
-        const next = readSelection();
-        if (checkbox.checked) next.add(key.id);
-        else next.delete(key.id);
-        row.classList.toggle("is-checked", checkbox.checked);
-        saveSelection(next);
-        const masterOn = isEnabled();
-        for (const openWin of windows()) applyToWindow(openWin, masterOn ? next : new Set());
-        updateButton(masterOn && next.size > 0);
-      });
-
-      listBox.appendChild(row);
-    }
-
-    emptyNotice = htmlEl("div");
-    emptyNotice.className = "shortcut-empty";
-    emptyNotice.textContent = "Eşleşen kısayol yok";
-    emptyNotice.hidden = true;
-    listBox.appendChild(emptyNotice);
-
-    filterItems();
+    return [...byId.values()]
+      .map(({ key, win }) => ({
+        id: key.id,
+        shortcut: keyDescription(key, win),
+        description: keyActionDescription(key),
+        label: menuLabel(key, win),
+        checked: selection.has(key.id),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
   }
 
-  function filterItems() {
-    const query = String(search.value || "").trim().toLocaleLowerCase();
-    let visibleCount = 0;
-    for (const item of listBox.querySelectorAll(".shortcut-item")) {
-      const matches = item.dataset.search.includes(query);
-      item.hidden = !matches;
-      if (matches) visibleCount++;
-    }
-    if (emptyNotice) {
-      emptyNotice.hidden = visibleCount > 0;
-    }
-  }
-
-  function updateButton(hasSelection) {
-    button.setAttribute("tooltiptext", "Web sayfasına bırakılacak kısayolları seç");
-    button.setAttribute("data-enabled", hasSelection ? "true" : "false");
-  }
-
-  async function initializeUi() {
-    ensureStylesheet();
-
-    const response = await fetch(UI_URL);
-    if (!response.ok) throw new Error("Could not load UI template: " + response.status);
-    const parsed = new DOMParser().parseFromString(await response.text(), "text/html");
-    const template = parsed.getElementById("web-shortcut-handoff-template");
-    if (!template?.content) throw new Error("UI template is missing or invalid.");
-
-    button = doc.createXULElement("toolbarbutton");
-    button.id = BUTTON_ID;
-    button.setAttribute("label", "⌨");
-    button.setAttribute("tooltiptext", "Web sayfasına bırakılacak kısayolları seç");
-    button.setAttribute("data-enabled", "false");
-
-    popup = doc.createXULElement("panel");
-    popup.id = MENU_ID;
-    popup.setAttribute("type", "arrow");
-    popup.setAttribute("role", "group");
-
-    const fragment = doc.importNode(template.content, true);
-    panelRoot = fragment.querySelector(".web-shortcut-handoff-panel");
-    masterToggle = fragment.querySelector("#web-shortcut-handoff-master");
-    search = fragment.querySelector("#web-shortcut-handoff-search");
-    listBox = fragment.querySelector("#web-shortcut-handoff-list");
-    if (!panelRoot || !masterToggle || !search || !listBox) {
-      throw new Error("UI template is missing required controls.");
-    }
-    popup.appendChild(fragment);
-
-    const popupHost = doc.getElementById("mainPopupSet") || doc.documentElement;
-    popupHost.appendChild(popup);
-
-    button.addEventListener("mousedown", event => {
-      if (event.button !== 0) return;
-      if (popup.state === "open" || popup.state === "showing") {
-        suppressNextCommand = true;
-        window.addEventListener(
-          "mouseup",
-          () => {
-            window.setTimeout(() => {
-              suppressNextCommand = false;
-            }, 0);
-          },
-          { once: true, capture: true }
-        );
-      }
-    });
-
-    button.addEventListener("command", () => {
-      if (suppressNextCommand) {
-        suppressNextCommand = false;
-        return;
-      }
-      if (popup.state === "open" || popup.state === "showing") {
-        popup.hidePopup();
-      } else {
-        popup.openPopup(button, "after_end", 0, 4, false, false);
-      }
-    });
-
-    popup.addEventListener("popupshowing", () => {
-      button.setAttribute("open", "true");
-      populateMenu();
-    });
-    popup.addEventListener("popupshown", () => {
-      search.focus();
-    });
-    popup.addEventListener("popuphidden", () => {
-      button.removeAttribute("open");
-    });
-
-    search.addEventListener("input", filterItems);
-    masterToggle.addEventListener("change", () => {
-      const enabled = masterToggle.checked;
-      panelRoot.dataset.masterEnabled = enabled ? "true" : "false";
-      Services.prefs.setBoolPref(MASTER_PREF, enabled);
-      const selection = readSelection();
-      for (const win of windows()) applyToWindow(win, enabled ? selection : new Set());
-      updateButton(enabled && selection.size > 0);
-    });
-
-    const overflow = doc.getElementById("nav-bar-overflow-button");
-    if (overflow?.parentNode === nav) nav.insertBefore(button, overflow);
-    else nav.appendChild(button);
-
-    window.addUnloadListener?.(() => {
-      button?.remove();
-      popup?.remove();
-      try {
-        window.windowUtils?.removeSheet(Services.io.newURI(CSS_URL), window.windowUtils.USER_SHEET);
-      } catch (_) {}
-    });
-
-    // Migrate the prior all-or-nothing toggle to the original five shortcuts.
-    if (!Services.prefs.prefHasUserValue(PREF) && Services.prefs.getBoolPref(LEGACY_PREF, false)) {
-      const legacySelection = ["key_close", "key_newNavigatorTab", "key_newNavigator", "printKb", "key_privatebrowsing"];
-      saveSelection(new Set(legacySelection));
-      Services.prefs.setBoolPref(MASTER_PREF, true);
-    }
-
+  function syncAllWindows() {
     const selection = readSelection();
     const enabled = isEnabled();
-    for (const win of windows()) applyToWindow(win, enabled ? selection : new Set());
-    updateButton(enabled && selection.size > 0);
+    const activeSelection = enabled ? selection : new Set();
+    const buttonEnabled = enabled && selection.size > 0;
+    for (const win of windows()) {
+      applyToWindow(win, activeSelection);
+      const winButton = win.document.getElementById(BUTTON_ID);
+      if (winButton) {
+        winButton.setAttribute("tooltiptext", "Web sayfasına bırakılacak kısayolları seç");
+        winButton.setAttribute("data-enabled", buttonEnabled ? "true" : "false");
+      }
+    }
   }
 
-  initializeUi().catch(error => console.error("[Web Shortcut Handoff]", error));
+  ensureChromeStylesheet();
+
+  const button = doc.createXULElement("toolbarbutton");
+  button.id = BUTTON_ID;
+  button.setAttribute("label", "⌨");
+  button.setAttribute("tooltiptext", "Web sayfasına bırakılacak kısayolları seç");
+  button.setAttribute("data-enabled", "false");
+
+  const panel = doc.createXULElement("panel");
+  panel.id = PANEL_ID;
+  panel.setAttribute("type", "arrow");
+  panel.setAttribute("role", "group");
+  panel.setAttribute("flip", "both");
+  panel.setAttribute("consumeoutsideclicks", "true");
+
+  const frame = doc.createElementNS(XHTML_NS, "iframe");
+  frame.id = FRAME_ID;
+  frame.setAttribute("title", "Kısayol paylaşımı");
+  panel.appendChild(frame);
+
+  const attachedDocs = new WeakSet();
+
+  function parsePopupPayload(raw) {
+    let parsed = raw;
+    if (typeof raw === "string") {
+      try {
+        parsed = JSON.parse(raw);
+      } catch (_) {
+        return null;
+      }
+    }
+    if (!parsed || typeof parsed !== "object" || parsed.source !== POPUP_SOURCE) {
+      return null;
+    }
+    return parsed;
+  }
+
+  function handlePopupMessage(msg) {
+    const { type } = msg;
+    if (type === "ready") {
+      postState();
+    } else if (type === "set-master") {
+      Services.prefs.setBoolPref(MASTER_PREF, Boolean(msg.enabled));
+      syncAllWindows();
+      postState();
+    } else if (type === "toggle-shortcut") {
+      const id = msg.id;
+      if (typeof id !== "string" || !id) return;
+      const next = readSelection();
+      if (msg.checked) next.add(id);
+      else next.delete(id);
+      saveSelection(next);
+      syncAllWindows();
+      postState();
+    } else if (type === "set-shortcuts-bulk") {
+      if (!Array.isArray(msg.ids)) return;
+      const next = readSelection();
+      for (const id of msg.ids) {
+        if (typeof id === "string" && id) {
+          if (msg.checked) next.add(id);
+          else next.delete(id);
+        }
+      }
+      saveSelection(next);
+      syncAllWindows();
+      postState();
+    } else if (type === "copy-text") {
+      if (typeof msg.text !== "string") return;
+      try {
+        Cc["@mozilla.org/widget/clipboardhelper;1"]
+          .getService(Ci.nsIClipboardHelper)
+          .copyString(msg.text);
+      } catch (error) {
+        console.warn("[Web Shortcut Handoff] Failed to copy JSON to clipboard:", error);
+      }
+    } else if (type === "close") {
+      panel.hidePopup();
+    }
+  }
+
+  function attachFrameDocument() {
+    let targetDoc;
+    try {
+      targetDoc = frame.contentDocument;
+    } catch (_) {
+      return;
+    }
+    if (!targetDoc || attachedDocs.has(targetDoc)) return;
+    attachedDocs.add(targetDoc);
+    targetDoc.addEventListener(POPUP_EVENT, (event) => {
+      event.preventDefault();
+      const msg = parsePopupPayload(event.detail);
+      if (msg) handlePopupMessage(msg);
+    });
+  }
+
+  function postToFrame(payload) {
+    let targetDoc;
+    let targetWin;
+    try {
+      targetDoc = frame.contentDocument;
+      targetWin = frame.contentWindow;
+    } catch (_) {
+      return false;
+    }
+    if (!targetDoc || !targetWin || targetDoc.location?.href === "about:blank") {
+      return false;
+    }
+
+    const serialized = JSON.stringify({ source: HOST_SOURCE, ...payload });
+    try {
+      const ev = new targetWin.CustomEvent(HOST_EVENT, {
+        detail: serialized,
+        cancelable: true,
+      });
+      targetDoc.dispatchEvent(ev);
+      if (ev.defaultPrevented) {
+        return true;
+      }
+    } catch (error) {
+      console.warn("[Web Shortcut Handoff] CustomEvent dispatch to popup failed:", error);
+    }
+
+    try {
+      targetWin.postMessage(serialized, "*");
+      return true;
+    } catch (error) {
+      console.warn("[Web Shortcut Handoff] Failed to post message to popup:", error);
+      return false;
+    }
+  }
+
+  function postState() {
+    postToFrame({
+      type: "state",
+      enabled: isEnabled(),
+      shortcuts: collectShortcuts(),
+    });
+  }
+
+  frame.addEventListener("load", () => {
+    attachFrameDocument();
+    postState();
+    if (panel.state === "open" || panel.state === "showing") {
+      try {
+        frame.contentWindow?.focus();
+      } catch (_) {}
+      postToFrame({ type: "focus-search" });
+    }
+  });
+
+  frame.setAttribute("src", UI_URL);
+
+  const popupHost = doc.getElementById("mainPopupSet") || doc.documentElement;
+  popupHost.appendChild(panel);
+
+  const overflow = doc.getElementById("nav-bar-overflow-button");
+  if (overflow?.parentNode === nav) nav.insertBefore(button, overflow);
+  else nav.appendChild(button);
+
+  let wasOpenOnMouseDown = false;
+  button.addEventListener("mousedown", () => {
+    wasOpenOnMouseDown = panel.state === "open" || panel.state === "showing";
+    if (wasOpenOnMouseDown) {
+      window.addEventListener(
+        "mouseup",
+        () => {
+          window.setTimeout(() => {
+            wasOpenOnMouseDown = false;
+          }, 0);
+        },
+        { once: true, capture: true }
+      );
+    }
+  });
+
+  button.addEventListener("command", () => {
+    if (wasOpenOnMouseDown) {
+      wasOpenOnMouseDown = false;
+      return;
+    }
+    if (panel.state === "open" || panel.state === "showing") {
+      panel.hidePopup();
+      return;
+    }
+    panel.openPopup(button, "bottomcenter topright", 0, 0, false, false);
+  });
+
+  panel.addEventListener("popupshowing", () => {
+    attachFrameDocument();
+    postState();
+  });
+
+  panel.addEventListener("popupshown", () => {
+    button.setAttribute("open", "true");
+    attachFrameDocument();
+    postState();
+    try {
+      frame.contentWindow?.focus();
+    } catch (_) {}
+    postToFrame({ type: "focus-search" });
+  });
+
+  panel.addEventListener("popuphidden", () => {
+    button.removeAttribute("open");
+    wasOpenOnMouseDown = false;
+  });
+
+  function onMessage(event) {
+    if (event.origin && event.origin !== "null" && !event.origin.startsWith("chrome://")) {
+      return;
+    }
+    const msg = parsePopupPayload(event.data);
+    if (!msg) return;
+    attachFrameDocument();
+    handlePopupMessage(msg);
+  }
+
+  window.addEventListener("message", onMessage);
+
+  function cleanup() {
+    window.removeEventListener("message", onMessage);
+    panel.remove();
+    button.remove();
+    if (window.__webShortcutHandoffCleanup === cleanup) {
+      delete window.__webShortcutHandoffCleanup;
+    }
+  }
+
+  window.__webShortcutHandoffCleanup = cleanup;
+  if (typeof window.addUnloadListener === "function") {
+    window.addUnloadListener(cleanup);
+  }
+
+  // Migrate the prior all-or-nothing toggle to the original five shortcuts.
+  if (!Services.prefs.prefHasUserValue(PREF) && Services.prefs.getBoolPref(LEGACY_PREF, false)) {
+    const legacySelection = [
+      "key_close",
+      "key_newNavigatorTab",
+      "key_newNavigator",
+      "printKb",
+      "key_privatebrowsing",
+    ];
+    saveSelection(new Set(legacySelection));
+    Services.prefs.setBoolPref(MASTER_PREF, true);
+  }
+
+  syncAllWindows();
 })();

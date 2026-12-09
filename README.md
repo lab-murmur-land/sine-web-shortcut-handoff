@@ -14,14 +14,16 @@ The list is discovered from Zen's current keyset, so it can include shortcuts be
 
 ## Project files
 
-- chrome/shortcut-handoff.html contains the toolbar button and popup markup.
-- chrome/shortcut-handoff.css contains the browser UI styles loaded by Sine.
-- chrome/shortcut-handoff.uc.js loads the markup and handles preferences, filtering, and key updates.
+- chrome/shortcut-handoff.html is the standalone popup document loaded inside the panel iframe.
+- chrome/shortcut-handoff-popup.js renders the searchable shortcut checkboxes and communicates with the host window.
+- chrome/shortcut-handoff-popup.css styles the iframe popup UI.
+- chrome/shortcut-handoff.css styles the toolbar button, panel, and iframe container in browser chrome.
+- chrome/shortcut-handoff.uc.js creates the toolbar button and panel, bridges state to the iframe, and applies selected shortcuts at startup.
 
-The local installer copies these files into the installed Sine mod directory. Restart Zen after updates to load the new assets.
+The local installer copies these files into the installed Sine mod directory and syncs `mods.json`. Restart Zen after updates to load the new assets.
 
 ## Update a local Sine install
 
-After installing the mod once through Sine, run `./install-local.sh` from this repository. The script updates matching Sine installs below `ZEN_PROFILE_ROOT` (the default is the Zen Flatpak .zen directory), rejects symlinked mod targets, stages files beside their destinations, and replaces each file atomically. Point `ZEN_PROFILE_ROOT` at a single profile directory to limit the update scope. Restart Zen after each update.
+After installing the mod once through Sine, run `./install-local.sh` from this repository. The script updates matching Sine installs below `ZEN_PROFILE_ROOT` (the default is the Zen Flatpak .zen directory), syncs mod metadata (`scripts`, `style`, `version`) in `mods.json` while keeping runtime flags intact, rejects symlinked mod targets, stages files beside their destinations, and replaces each file atomically. Point `ZEN_PROFILE_ROOT` at a single profile directory to limit the update scope. Restart Zen after each update.
 
 This mod is experimental and targets Zen's internal browser UI. Browser updates may change key IDs or event handling.

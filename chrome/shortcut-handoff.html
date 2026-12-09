@@ -3,24 +3,42 @@
 <head>
   <meta charset="utf-8">
   <title>Web Shortcut Handoff</title>
+  <link rel="stylesheet" href="./shortcut-handoff-popup.css">
+  <script src="./shortcut-handoff-popup.js" defer></script>
 </head>
 <body>
-  <template id="web-shortcut-handoff-template">
-    <div class="web-shortcut-handoff-panel" data-master-enabled="true">
-      <div class="web-shortcut-handoff-header">
-        <strong class="web-shortcut-handoff-title">Kısayol paylaşımı</strong>
-        <label class="web-shortcut-handoff-master-label">
-          <input id="web-shortcut-handoff-master" type="checkbox">
-          <span>Genel olarak açık</span>
-        </label>
+  <main class="app">
+    <header class="header">
+      <div class="title-group">
+        <strong class="title">Kısayol paylaşımı</strong>
+        <span id="web-shortcut-handoff-count" class="count-badge">0 seçili</span>
       </div>
-      <input id="web-shortcut-handoff-search"
-             class="web-shortcut-handoff-search"
-             type="search"
-             placeholder="Kısayol veya eylem ara…"
-             aria-label="Kısayollarda ara">
-      <div id="web-shortcut-handoff-list" class="web-shortcut-handoff-list" role="list"></div>
+      <label class="master-label">
+        <input id="web-shortcut-handoff-master" type="checkbox">
+        <span>Genel olarak açık</span>
+      </label>
+    </header>
+    <div id="web-shortcut-handoff-paused" class="paused-banner" hidden>
+      Paylaşım duraklatıldı — kısayol seçimleriniz korunuyor.
     </div>
-  </template>
+    <div class="toolbar">
+      <input
+        id="web-shortcut-handoff-search"
+        class="search-input"
+        type="search"
+        placeholder="Kısayol veya eylem ara…"
+        aria-label="Kısayollarda ara">
+      <label class="select-all-label" title="Görünen kısayolların tümünü seç veya kaldır">
+        <input id="web-shortcut-handoff-select-all" type="checkbox">
+        <span>Tümü</span>
+      </label>
+      <button
+        id="web-shortcut-handoff-copy-json"
+        class="copy-json-btn"
+        type="button"
+        title="Seçili kısayolları JSON olarak kopyala">JSON</button>
+    </div>
+    <div id="web-shortcut-handoff-list" class="shortcut-list" role="list"></div>
+  </main>
 </body>
 </html>
