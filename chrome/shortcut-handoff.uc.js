@@ -71,20 +71,28 @@
     return Services.prefs.getBoolPref(MASTER_PREF, true);
   }
 
-  function keyset(win) {
-    return win.document.getElementById("mainKeyset");
+  const seenKeysets = new WeakSet();
+
+  function keysetsIn(win) {
+    return [...win.document.querySelectorAll("keyset")];
   }
 
-  function keysIn(win) {
-    const set = keyset(win);
+  function keysInKeyset(set) {
     if (!set) return [];
     return [...set.querySelectorAll("key[id]")].filter(
       (key) => key.hasAttribute("key") || key.hasAttribute("keycode")
     );
   }
 
-  function refreshKeyset(win) {
-    const set = keyset(win);
+  function keysIn(win) {
+    const out = [];
+    for (const set of keysetsIn(win)) {
+      out.push(...keysInKeyset(set));
+    }
+    return out;
+  }
+
+  function refreshKeysetElement(set) {
     if (!set?.parentNode) return;
     const parent = set.parentNode;
     const next = set.nextSibling;
@@ -93,27 +101,34 @@
   }
 
   function applyToWindow(win, selection) {
-    let changed = false;
-    for (const key of keysIn(win)) {
-      const selected = selection.has(key.id);
-      if (selected) {
-        if (!key.hasAttribute(MARK)) {
-          key.setAttribute(
-            MARK,
-            key.hasAttribute("reserved") ? key.getAttribute("reserved") : "__absent__"
-          );
+    const changedKeysets = new Set();
+    for (const set of keysetsIn(win)) {
+      seenKeysets.add(set);
+      for (const key of keysInKeyset(set)) {
+        const selected = selection.has(key.id);
+        if (selected) {
+          if (!key.hasAttribute(MARK)) {
+            key.setAttribute(
+              MARK,
+              key.hasAttribute("reserved") ? key.getAttribute("reserved") : "__absent__"
+            );
+          }
+          if (key.getAttribute("reserved") !== "false") {
+            key.setAttribute("reserved", "false");
+            changedKeysets.add(set);
+          }
+        } else if (key.hasAttribute(MARK)) {
+          const original = key.getAttribute(MARK);
+          if (original === "__absent__") key.removeAttribute("reserved");
+          else key.setAttribute("reserved", original);
+          key.removeAttribute(MARK);
+          changedKeysets.add(set);
         }
-        key.setAttribute("reserved", "false");
-        changed = true;
-      } else if (key.hasAttribute(MARK)) {
-        const original = key.getAttribute(MARK);
-        if (original === "__absent__") key.removeAttribute("reserved");
-        else key.setAttribute("reserved", original);
-        key.removeAttribute(MARK);
-        changed = true;
       }
     }
-    if (changed) refreshKeyset(win);
+    for (const set of changedKeysets) {
+      refreshKeysetElement(set);
+    }
   }
 
   function keyDescription(key, win) {
@@ -151,6 +166,230 @@
     return parts.length ? parts.join("+") : "Kısayolu tanımlı";
   }
 
+  const MAIN_GROUP_ORDER = [
+    "Zen Browser",
+    "Tarayıcı (Firefox)",
+    "Geliştirici Araçları",
+    "Eklentiler",
+    "Diğer",
+  ];
+
+  const SUBGROUP_ORDER = [
+    "Compact Mode",
+    "Workspaces",
+    "Split View",
+    "Sekme ve Pencere",
+    "Gezinme ve Adres Çubuğu",
+    "Sayfa ve Görünüm",
+    "Arama ve Düzenleme",
+    "Yer İmleri ve Geçmiş",
+    "Araçlar ve İndirmeler",
+    "Diğer",
+  ];
+
+  const DEVTOOLS_IDS = new Set([
+    "key_viewSource",
+    "key_browserToolbox",
+    "key_toggleToolbox",
+    "key_toggleToolboxF12",
+    "key_browserConsole",
+    "key_webconsole",
+    "key_inspector",
+    "key_netmonitor",
+    "key_responsiveDesignMode",
+    "key_dom",
+    "key_jsdebugger",
+    "key_accessibility",
+    "key_performance",
+    "key_styleeditor",
+    "key_storage",
+  ]);
+
+  const GROUP_RULES = [
+    [
+      "Zen Browser",
+      "Compact Mode",
+      new Set(["zen-compact-mode-toggle", "zen-compact-mode-show-sidebar"]),
+    ],
+    [
+      "Zen Browser",
+      "Workspaces",
+      new Set(["zen-close-all-unpinned-tabs"]),
+    ],
+    [
+      "Zen Browser",
+      "Split View",
+      new Set(["zen-new-empty-split-view"]),
+    ],
+    [
+      "Tarayıcı (Firefox)",
+      "Sekme ve Pencere",
+      new Set([
+        "key_selectTab1",
+        "key_selectTab2",
+        "key_selectTab3",
+        "key_selectTab4",
+        "key_selectTab5",
+        "key_selectTab6",
+        "key_selectTab7",
+        "key_selectTab8",
+        "key_selectLastTab",
+        "key_newNavigatorTab",
+        "key_close",
+        "key_restoreLastClosedTabOrWindowOrSession",
+        "key_showAllTabs",
+        "key_searchTabs",
+        "key_toggleMute",
+        "key_newNavigator",
+        "key_closeWindow",
+        "key_privatebrowsing",
+        "key_quitApplication",
+      ]),
+    ],
+    [
+      "Tarayıcı (Firefox)",
+      "Gezinme ve Adres Çubuğu",
+      new Set([
+        "focusURLBar",
+        "focusURLBar2",
+        "goHome",
+        "goBackKb",
+        "goBackKb2",
+        "goForwardKb",
+        "goForwardKb2",
+        "key_reload",
+        "key_reload2",
+        "key_reload_skip_cache",
+        "key_reload_skip_cache2",
+        "key_search",
+        "key_search2",
+      ]),
+    ],
+    [
+      "Tarayıcı (Firefox)",
+      "Sayfa ve Görünüm",
+      new Set([
+        "key_fullZoomEnlarge",
+        "key_fullZoomReduce",
+        "key_fullZoomReset",
+        "key_enterFullScreen",
+        "key_exitFullScreen",
+        "key_toggleReaderMode",
+        "key_togglePictureInPicture",
+        "toggleSidebarKb",
+        "viewGenaiChatSidebarKb",
+        "key_savePage",
+        "printKb",
+        "key_screenshot",
+        "key_viewInfo",
+      ]),
+    ],
+    [
+      "Tarayıcı (Firefox)",
+      "Arama ve Düzenleme",
+      new Set([
+        "key_find",
+        "key_findAgain",
+        "key_findAgain2",
+        "key_findPrevious",
+        "key_findPrevious2",
+        "key_selectAll",
+        "key_copy",
+        "key_cut",
+        "key_paste",
+        "key_undo",
+        "key_redo",
+        "key_delete",
+        "key_switchTextDirection",
+      ]),
+    ],
+    [
+      "Tarayıcı (Firefox)",
+      "Yer İmleri ve Geçmiş",
+      new Set([
+        "viewBookmarksSidebarKb",
+        "viewBookmarksToolbarKb",
+        "addBookmarkAsKb",
+        "manBookmarkKb",
+        "key_gotoHistory",
+        "showAllHistoryKb",
+      ]),
+    ],
+    [
+      "Tarayıcı (Firefox)",
+      "Araçlar ve İndirmeler",
+      new Set([
+        "key_openAddons",
+        "key_openDownloads",
+        "key_sanitize",
+        "key_aboutProcesses",
+      ]),
+    ],
+  ];
+
+  function buildMenuLookup(win) {
+    const map = new Map();
+    const menubar = win.document.getElementById("main-menubar");
+    if (!menubar) return map;
+    for (const item of menubar.querySelectorAll("menuitem[key]")) {
+      const keyId = item.getAttribute("key");
+      if (!keyId || map.has(keyId)) continue;
+      const menu = item.closest("menu");
+      if (menu?.id === "historyUndoMenu" || menu?.id === "historyUndoWindowMenu") {
+        continue;
+      }
+      const menuLabelText = (menu?.getAttribute("label") || menu?.label || "").trim();
+      const itemLabelText = (item.getAttribute("label") || item.label || "").trim();
+      map.set(keyId, {
+        menuLabel: menuLabelText,
+        itemLabel: itemLabelText,
+      });
+    }
+    return map;
+  }
+
+  function classifyShortcut(key, keysetId, menuInfo) {
+    const id = key.id || "";
+    const lowerKeyset = String(keysetId || "").toLowerCase();
+
+    if (id.startsWith("ext-key-id-") || lowerKeyset.includes("ext")) {
+      return { mainGroup: "Eklentiler", group: "" };
+    }
+    if (DEVTOOLS_IDS.has(id) || lowerKeyset.includes("devtools")) {
+      return { mainGroup: "Geliştirici Araçları", group: "" };
+    }
+    for (const [mainGroup, group, idSet] of GROUP_RULES) {
+      if (idSet.has(id)) {
+        return { mainGroup, group };
+      }
+    }
+    if (id.startsWith("zen-workspace-")) {
+      return { mainGroup: "Zen Browser", group: "Workspaces" };
+    }
+    if (id.startsWith("zen-split-view-")) {
+      return { mainGroup: "Zen Browser", group: "Split View" };
+    }
+    if (id.startsWith("zen-") || lowerKeyset === "zenkeyset") {
+      return { mainGroup: "Zen Browser", group: "Diğer" };
+    }
+    if (menuInfo?.menuLabel) {
+      return { mainGroup: "Tarayıcı (Firefox)", group: menuInfo.menuLabel };
+    }
+    return { mainGroup: "Diğer", group: "" };
+  }
+
+  function mainGroupSortIndex(name) {
+    const idx = MAIN_GROUP_ORDER.indexOf(name);
+    return idx !== -1 ? idx : MAIN_GROUP_ORDER.length;
+  }
+
+  function subGroupSortIndex(name) {
+    if (!name) return -1;
+    const idx = SUBGROUP_ORDER.indexOf(name);
+    if (idx !== -1) return idx;
+    return SUBGROUP_ORDER.length - 1;
+  }
+
   function keyActionDescription(key) {
     return (
       key.getAttribute("data-l10n-id") ||
@@ -160,28 +399,49 @@
     );
   }
 
-  function menuLabel(key, win) {
-    return keyDescription(key, win) + " — " + keyActionDescription(key) + " (" + key.id + ")";
+  function menuLabel(key, win, description) {
+    return keyDescription(key, win) + " — " + (description || keyActionDescription(key)) + " (" + key.id + ")";
   }
 
   function collectShortcuts() {
     const selection = readSelection();
     const byId = new Map();
+    const menuLookup = new Map();
     for (const win of windows()) {
+      for (const [keyId, info] of buildMenuLookup(win)) {
+        if (!menuLookup.has(keyId)) menuLookup.set(keyId, info);
+      }
       for (const key of keysIn(win)) {
         if (!byId.has(key.id)) byId.set(key.id, { key, win });
       }
     }
 
     return [...byId.values()]
-      .map(({ key, win }) => ({
-        id: key.id,
-        shortcut: keyDescription(key, win),
-        description: keyActionDescription(key),
-        label: menuLabel(key, win),
-        checked: selection.has(key.id),
-      }))
-      .sort((a, b) => a.label.localeCompare(b.label));
+      .map(({ key, win }) => {
+        const keysetId = key.closest("keyset")?.id || "";
+        const menuInfo = menuLookup.get(key.id);
+        const description = menuInfo?.itemLabel || keyActionDescription(key);
+        const { mainGroup, group } = classifyShortcut(key, keysetId, menuInfo);
+        return {
+          id: key.id,
+          shortcut: keyDescription(key, win),
+          description,
+          label: menuLabel(key, win, description),
+          mainGroup,
+          group,
+          keyset: keysetId,
+          active: selection.has(key.id),
+          checked: selection.has(key.id),
+        };
+      })
+      .sort((a, b) => {
+        const mainDiff = mainGroupSortIndex(a.mainGroup) - mainGroupSortIndex(b.mainGroup);
+        if (mainDiff !== 0) return mainDiff;
+        const subDiff = subGroupSortIndex(a.group) - subGroupSortIndex(b.group);
+        if (subDiff !== 0) return subDiff;
+        if (a.group !== b.group) return a.group.localeCompare(b.group);
+        return a.label.localeCompare(b.label);
+      });
   }
 
   function syncAllWindows() {
@@ -247,18 +507,20 @@
     } else if (type === "toggle-shortcut") {
       const id = msg.id;
       if (typeof id !== "string" || !id) return;
+      const nextActive = typeof msg.active === "boolean" ? msg.active : Boolean(msg.checked);
       const next = readSelection();
-      if (msg.checked) next.add(id);
+      if (nextActive) next.add(id);
       else next.delete(id);
       saveSelection(next);
       syncAllWindows();
       postState();
     } else if (type === "set-shortcuts-bulk") {
       if (!Array.isArray(msg.ids)) return;
+      const nextActive = typeof msg.active === "boolean" ? msg.active : Boolean(msg.checked);
       const next = readSelection();
       for (const id of msg.ids) {
         if (typeof id === "string" && id) {
-          if (msg.checked) next.add(id);
+          if (nextActive) next.add(id);
           else next.delete(id);
         }
       }
@@ -419,7 +681,27 @@
 
   window.addEventListener("message", onMessage);
 
+  const keysetObserver = new window.MutationObserver((mutations) => {
+    let foundNewKeyset = false;
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (node.localName === "keyset" && !seenKeysets.has(node)) {
+          foundNewKeyset = true;
+        }
+      }
+    }
+    if (foundNewKeyset) {
+      applyToWindow(window, isEnabled() ? readSelection() : new Set());
+    }
+  });
+  for (const target of [doc, doc.documentElement, doc.body]) {
+    if (target) {
+      keysetObserver.observe(target, { childList: true });
+    }
+  }
+
   function cleanup() {
+    keysetObserver.disconnect();
     window.removeEventListener("message", onMessage);
     panel.remove();
     button.remove();

@@ -11,7 +11,7 @@
     <header class="header">
       <div class="title-group">
         <strong class="title">Kısayol paylaşımı</strong>
-        <span id="web-shortcut-handoff-count" class="count-badge">0 seçili</span>
+        <span id="web-shortcut-handoff-count" class="count-badge">0 aktif</span>
       </div>
       <label class="master-label">
         <input id="web-shortcut-handoff-master" type="checkbox">
@@ -26,17 +26,27 @@
         id="web-shortcut-handoff-search"
         class="search-input"
         type="search"
-        placeholder="Kısayol veya eylem ara…"
+        placeholder="Ara…"
         aria-label="Kısayollarda ara">
       <label class="select-all-label" title="Görünen kısayolların tümünü seç veya kaldır">
         <input id="web-shortcut-handoff-select-all" type="checkbox">
         <span>Tümü</span>
       </label>
       <button
+        id="web-shortcut-handoff-set-active"
+        class="action-btn action-btn-active"
+        type="button"
+        title="Seçili kısayolları Aktif olarak kaydet">Aktif</button>
+      <button
+        id="web-shortcut-handoff-set-passive"
+        class="action-btn action-btn-passive"
+        type="button"
+        title="Seçili kısayolları Pasif olarak kaydet">Pasif</button>
+      <button
         id="web-shortcut-handoff-copy-json"
         class="copy-json-btn"
         type="button"
-        title="Seçili kısayolları JSON olarak kopyala">JSON</button>
+        title="Seçili kısayolları durumlarıyla birlikte JSON olarak kopyala">JSON</button>
     </div>
     <div id="web-shortcut-handoff-list" class="shortcut-list" role="list"></div>
   </main>

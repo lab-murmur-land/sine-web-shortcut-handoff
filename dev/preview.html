@@ -43,7 +43,7 @@
     }
 
     .dev-bar {
-      width: 420px;
+      width: 480px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -121,7 +121,7 @@
 
     iframe {
       display: block;
-      width: 420px;
+      width: 480px;
       height: 500px;
       border: 0;
     }
@@ -162,9 +162,13 @@
       const demoItems = Array.isArray(globalThis.__WEB_SHORTCUT_HANDOFF_DEMO__)
         ? globalThis.__WEB_SHORTCUT_HANDOFF_DEMO__
         : [];
+      const hasBooleanActive = demoItems.some((item) => typeof item.active === "boolean");
+      const initialSelected = hasBooleanActive
+        ? demoItems.filter((item) => item.active).map((item) => item.id)
+        : DEFAULT_SELECTED;
 
       let enabled = true;
-      let selected = new Set(DEFAULT_SELECTED);
+      let selected = new Set(initialSelected);
 
       function loadPersisted() {
         try {
@@ -199,6 +203,7 @@
           shortcut: item.shortcut,
           description: item.description,
           label: `${item.shortcut} — ${item.description} (${item.id})`,
+          active: selected.has(item.id),
           checked: selected.has(item.id),
         }));
       }
@@ -268,15 +273,17 @@
           postState();
         } else if (msg.type === "toggle-shortcut") {
           if (typeof msg.id !== "string" || !msg.id) return;
-          if (msg.checked) selected.add(msg.id);
+          const nextActive = typeof msg.active === "boolean" ? msg.active : Boolean(msg.checked);
+          if (nextActive) selected.add(msg.id);
           else selected.delete(msg.id);
           savePersisted();
           postState();
         } else if (msg.type === "set-shortcuts-bulk") {
           if (!Array.isArray(msg.ids)) return;
+          const nextActive = typeof msg.active === "boolean" ? msg.active : Boolean(msg.checked);
           for (const id of msg.ids) {
             if (typeof id === "string" && id) {
-              if (msg.checked) selected.add(id);
+              if (nextActive) selected.add(id);
               else selected.delete(id);
             }
           }
@@ -307,7 +314,7 @@
 
       resetBtn.addEventListener("click", () => {
         enabled = true;
-        selected = new Set(DEFAULT_SELECTED);
+        selected = new Set(initialSelected);
         savePersisted();
         popupShell.hidden = false;
         postState();
