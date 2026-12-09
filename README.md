@@ -22,8 +22,8 @@ The list is discovered from Zen's current keyset, so it can include shortcuts be
 
 The local installer copies these files into the installed Sine mod directory and syncs `mods.json`. Restart Zen after updates to load the new assets.
 
-## Update a local Sine install
+## Install or update a local Sine copy
 
-After installing the mod once through Sine, run `./install-local.sh` from this repository. The script updates matching Sine installs below `ZEN_PROFILE_ROOT` (the default is the Zen Flatpak .zen directory), syncs mod metadata (`scripts`, `style`, `version`) in `mods.json` while keeping runtime flags intact, rejects symlinked mod targets, stages files beside their destinations, and replaces each file atomically. Point `ZEN_PROFILE_ROOT` at a single profile directory to limit the update scope. Restart Zen after each update.
+With the Sine mod loader installed, run `./install-local.sh` from this repository. The script can install the mod into profiles that have not installed it through Sine yet, or update existing copies. It finds Sine `mods.json` files below `ZEN_PROFILE_ROOT` (the default is the Zen Flatpak .zen directory), registers and enables a first install, disables Sine's remote auto-update for this local copy, and syncs the mod metadata while keeping other runtime flags intact. It rejects symlinked mod targets, stages files beside their destinations, and replaces each file atomically. Point `ZEN_PROFILE_ROOT` at a single profile directory to limit the update scope. Open a new Zen window after each update to load the files.
 
 This mod is experimental and targets Zen's internal browser UI. Browser updates may change key IDs or event handling.
