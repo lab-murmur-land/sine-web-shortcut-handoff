@@ -72,6 +72,10 @@
         "key_closeWindow",
         "key_privatebrowsing",
         "key_quitApplication",
+        "wsh_builtin_prevTab",
+        "wsh_builtin_nextTab",
+        "wsh_builtin_moveTabBackward",
+        "wsh_builtin_moveTabForward",
       ]),
     ],
     [
@@ -169,6 +173,96 @@
     " ": "SPACE",
   };
   const MODIFIER_PREFIXES = ["Ctrl+", "Alt+", "Shift+", "Meta+"];
+
+  const BUILTIN_SHORTCUTS = [
+    {
+      id: "wsh_builtin_prevTab",
+      shortcut: "Ctrl+PAGE UP",
+      descriptionKey: "builtinPrevTab",
+      key: "PageUp",
+      keycode: "VK_PAGE_UP",
+      keyCodeNum: 33,
+      ctrl: true,
+      shift: false,
+      advanceDir: -1,
+    },
+    {
+      id: "wsh_builtin_nextTab",
+      shortcut: "Ctrl+PAGE DOWN",
+      descriptionKey: "builtinNextTab",
+      key: "PageDown",
+      keycode: "VK_PAGE_DOWN",
+      keyCodeNum: 34,
+      ctrl: true,
+      shift: false,
+      advanceDir: 1,
+    },
+    {
+      id: "wsh_builtin_moveTabBackward",
+      shortcut: "Ctrl+Shift+PAGE UP",
+      descriptionKey: "builtinMoveTabBackward",
+      key: "PageUp",
+      keycode: "VK_PAGE_UP",
+      keyCodeNum: 33,
+      ctrl: true,
+      shift: true,
+      advanceDir: 0,
+    },
+    {
+      id: "wsh_builtin_moveTabForward",
+      shortcut: "Ctrl+Shift+PAGE DOWN",
+      descriptionKey: "builtinMoveTabForward",
+      key: "PageDown",
+      keycode: "VK_PAGE_DOWN",
+      keyCodeNum: 34,
+      ctrl: true,
+      shift: true,
+      advanceDir: 0,
+    },
+  ];
+
+  function matchBuiltinShortcutEvent(event) {
+    if (!event || !event.ctrlKey || event.altKey || event.metaKey) {
+      return null;
+    }
+    let keyName = "";
+    if (event.key === "PageUp" || event.code === "PageUp" || event.keyCode === 33) {
+      keyName = "PageUp";
+    } else if (event.key === "PageDown" || event.code === "PageDown" || event.keyCode === 34) {
+      keyName = "PageDown";
+    } else {
+      return null;
+    }
+    const shift = Boolean(event.shiftKey);
+    return BUILTIN_SHORTCUTS.find((entry) => entry.key === keyName && entry.shift === shift) || null;
+  }
+
+  function matchBuiltinShortcutKeyElement(keyEl) {
+    if (!keyEl || typeof keyEl.getAttribute !== "function") {
+      return null;
+    }
+    const keycode = String(keyEl.getAttribute("keycode") || "").trim().toUpperCase();
+    if (keycode !== "VK_PAGE_UP" && keycode !== "VK_PAGE_DOWN") {
+      return null;
+    }
+    const modifiers = new Set(
+      String(keyEl.getAttribute("modifiers") || "")
+        .toLowerCase()
+        .split(/[\s,]+/)
+        .filter(Boolean)
+    );
+    const hasCtrl = modifiers.has("accel") || modifiers.has("control") || modifiers.has("ctrl");
+    const hasAlt = modifiers.has("alt");
+    const hasMeta = modifiers.has("meta") || modifiers.has("os");
+    if (!hasCtrl || hasAlt || hasMeta) {
+      return null;
+    }
+    const hasShift = modifiers.has("shift");
+    return (
+      BUILTIN_SHORTCUTS.find((entry) => entry.keycode === keycode && entry.shift === hasShift) ||
+      null
+    );
+  }
 
   /**
    * Parse and validate a host/popup bridge message against its expected source.
@@ -476,6 +570,9 @@
     SUBGROUP_ORDER,
     DEVTOOLS_IDS,
     GROUP_RULES,
+    BUILTIN_SHORTCUTS,
+    matchBuiltinShortcutEvent,
+    matchBuiltinShortcutKeyElement,
     parseProtocolPayload,
     formatKeyboardEvent,
     parseShortcutCombo,

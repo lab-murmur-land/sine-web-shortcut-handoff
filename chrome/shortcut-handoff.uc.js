@@ -229,6 +229,8 @@
   }
 
   const seenKeysets = new WeakSet();
+  const originalHandleCtrlPageUpDown = new WeakMap();
+  const activeBuiltinsByWindow = new WeakMap();
 
   function keysetsIn(win) {
     return [...win.document.querySelectorAll("keyset")];
@@ -237,6 +239,13 @@
   function keysInKeyset(set) {
     if (!set) return [];
     return [...set.querySelectorAll("key[id]")].filter(
+      (key) => key.hasAttribute("key") || key.hasAttribute("keycode")
+    );
+  }
+
+  function patchableKeysInKeyset(set) {
+    if (!set) return [];
+    return [...set.querySelectorAll("key")].filter(
       (key) => key.hasAttribute("key") || key.hasAttribute("keycode")
     );
   }
@@ -258,11 +267,22 @@
   }
 
   function applyToWindow(win, selection) {
+    const activeBuiltins = new Set();
+    for (const entry of Shared.BUILTIN_SHORTCUTS) {
+      if (selection.has(entry.id)) {
+        activeBuiltins.add(entry.id);
+      }
+    }
+    activeBuiltinsByWindow.set(win, activeBuiltins);
+
     const changedKeysets = new Set();
     for (const set of keysetsIn(win)) {
       seenKeysets.add(set);
-      for (const key of keysInKeyset(set)) {
-        const selected = selection.has(key.id);
+      for (const key of patchableKeysInKeyset(set)) {
+        const builtinMatch = Shared.matchBuiltinShortcutKeyElement(key);
+        const selected =
+          (key.id && selection.has(key.id)) ||
+          Boolean(builtinMatch && activeBuiltins.has(builtinMatch.id));
         if (selected) {
           if (!key.hasAttribute(MARK)) {
             key.setAttribute(
@@ -285,6 +305,24 @@
     }
     for (const set of changedKeysets) {
       refreshKeysetElement(set);
+    }
+
+    const tabbox = win.gBrowser?.tabbox;
+    if (tabbox) {
+      const disablePageUpDown =
+        activeBuiltins.has("wsh_builtin_prevTab") ||
+        activeBuiltins.has("wsh_builtin_nextTab");
+      if (disablePageUpDown) {
+        if (!originalHandleCtrlPageUpDown.has(tabbox)) {
+          originalHandleCtrlPageUpDown.set(tabbox, tabbox.handleCtrlPageUpDown);
+        }
+        if (tabbox.handleCtrlPageUpDown !== false) {
+          tabbox.handleCtrlPageUpDown = false;
+        }
+      } else if (originalHandleCtrlPageUpDown.has(tabbox)) {
+        tabbox.handleCtrlPageUpDown = originalHandleCtrlPageUpDown.get(tabbox);
+        originalHandleCtrlPageUpDown.delete(tabbox);
+      }
     }
   }
 
@@ -368,41 +406,65 @@
       }
     }
 
-    return [...byId.values()]
-      .map(({ key, win }) => {
-        const keysetId = key.closest("keyset")?.id || "";
-        const menuInfo = menuLookup.get(key.id);
-        const description = menuInfo?.itemLabel || keyActionDescription(key);
-        const shortcut = keyDescription(key, win, lang);
-        const classified = Shared.classifyShortcut(key.id, keysetId, menuInfo?.menuLabel);
-        const mainGroup = I18n.getMainGroupLabel(lang, classified.mainGroupId);
-        const group = classified.groupId
-          ? I18n.getSubGroupLabel(lang, classified.groupId, classified.customGroupLabel)
-          : "";
-        return {
-          id: key.id,
-          shortcut,
-          description,
-          label: `${shortcut} — ${description} (${key.id})`,
-          mainGroupId: classified.mainGroupId,
-          groupId: classified.groupId,
-          customGroupLabel: classified.customGroupLabel,
-          mainGroup,
-          group,
-          keyset: keysetId,
-          active: activeSelection.has(key.id),
-          checked: activeSelection.has(key.id),
-        };
-      })
-      .sort((a, b) => {
-        const mainDiff =
-          Shared.mainGroupSortIndex(a.mainGroupId) - Shared.mainGroupSortIndex(b.mainGroupId);
-        if (mainDiff !== 0) return mainDiff;
-        const subDiff = Shared.subGroupSortIndex(a.groupId) - Shared.subGroupSortIndex(b.groupId);
-        if (subDiff !== 0) return subDiff;
-        if (a.group !== b.group) return a.group.localeCompare(b.group);
-        return a.label.localeCompare(b.label);
+    const entries = [...byId.values()].map(({ key, win }) => {
+      const keysetId = key.closest("keyset")?.id || "";
+      const menuInfo = menuLookup.get(key.id);
+      const description = menuInfo?.itemLabel || keyActionDescription(key);
+      const shortcut = keyDescription(key, win, lang);
+      const classified = Shared.classifyShortcut(key.id, keysetId, menuInfo?.menuLabel);
+      const mainGroup = I18n.getMainGroupLabel(lang, classified.mainGroupId);
+      const group = classified.groupId
+        ? I18n.getSubGroupLabel(lang, classified.groupId, classified.customGroupLabel)
+        : "";
+      return {
+        id: key.id,
+        shortcut,
+        description,
+        label: `${shortcut} — ${description} (${key.id})`,
+        mainGroupId: classified.mainGroupId,
+        groupId: classified.groupId,
+        customGroupLabel: classified.customGroupLabel,
+        mainGroup,
+        group,
+        keyset: keysetId,
+        active: activeSelection.has(key.id),
+        checked: activeSelection.has(key.id),
+      };
+    });
+
+    for (const builtin of Shared.BUILTIN_SHORTCUTS) {
+      if (byId.has(builtin.id)) continue;
+      const description = I18n.t(lang, builtin.descriptionKey);
+      const classified = Shared.classifyShortcut(builtin.id, "builtin", "");
+      const mainGroup = I18n.getMainGroupLabel(lang, classified.mainGroupId);
+      const group = classified.groupId
+        ? I18n.getSubGroupLabel(lang, classified.groupId, classified.customGroupLabel)
+        : "";
+      entries.push({
+        id: builtin.id,
+        shortcut: builtin.shortcut,
+        description,
+        label: `${builtin.shortcut} — ${description} (${builtin.id})`,
+        mainGroupId: classified.mainGroupId,
+        groupId: classified.groupId,
+        customGroupLabel: classified.customGroupLabel,
+        mainGroup,
+        group,
+        keyset: "builtin",
+        active: activeSelection.has(builtin.id),
+        checked: activeSelection.has(builtin.id),
       });
+    }
+
+    return entries.sort((a, b) => {
+      const mainDiff =
+        Shared.mainGroupSortIndex(a.mainGroupId) - Shared.mainGroupSortIndex(b.mainGroupId);
+      if (mainDiff !== 0) return mainDiff;
+      const subDiff = Shared.subGroupSortIndex(a.groupId) - Shared.subGroupSortIndex(b.groupId);
+      if (subDiff !== 0) return subDiff;
+      if (a.group !== b.group) return a.group.localeCompare(b.group);
+      return a.label.localeCompare(b.label);
+    });
   }
 
   function buildButtonTooltip(
@@ -903,10 +965,36 @@
 
   let attachedTabContainer = null;
   let attachedTabPanels = null;
+  let builtinSystemMethod = "";
   let progressListenerRegistered = false;
 
   function onTabPanelsFocus() {
     handleWindowContextChange();
+  }
+
+  function onBuiltinTabShortcutBubble(event) {
+    const matched = Shared.matchBuiltinShortcutEvent(event);
+    if (!matched) return;
+    const activeBuiltins = activeBuiltinsByWindow.get(window);
+    if (!activeBuiltins || activeBuiltins.size === 0) return;
+
+    if (activeBuiltins.has(matched.id)) {
+      event.stopPropagation();
+      return;
+    }
+
+    if (
+      matched.advanceDir &&
+      event.type === "keypress" &&
+      !event.defaultPrevented &&
+      (activeBuiltins.has("wsh_builtin_prevTab") || activeBuiltins.has("wsh_builtin_nextTab"))
+    ) {
+      try {
+        window.gBrowser?.tabContainer?.advanceSelectedTab(matched.advanceDir, true);
+        event.preventDefault();
+        event.stopPropagation();
+      } catch (_) {}
+    }
   }
 
   const progressListener = {
@@ -942,6 +1030,35 @@
     if (!attachedTabPanels && browser.tabpanels) {
       attachedTabPanels = browser.tabpanels;
       attachedTabPanels.addEventListener("focus", onTabPanelsFocus, true);
+      try {
+        if (typeof Services?.els?.addSystemEventListener === "function") {
+          Services.els.addSystemEventListener(
+            attachedTabPanels,
+            "keydown",
+            onBuiltinTabShortcutBubble,
+            false
+          );
+          Services.els.addSystemEventListener(
+            attachedTabPanels,
+            "keypress",
+            onBuiltinTabShortcutBubble,
+            false
+          );
+          builtinSystemMethod = "els";
+        } else {
+          attachedTabPanels.addEventListener("keydown", onBuiltinTabShortcutBubble, {
+            capture: false,
+            mozSystemGroup: true,
+          });
+          attachedTabPanels.addEventListener("keypress", onBuiltinTabShortcutBubble, {
+            capture: false,
+            mozSystemGroup: true,
+          });
+          builtinSystemMethod = "dom";
+        }
+      } catch (error) {
+        console.warn("[Web Shortcut Handoff] Failed to attach system tabpanels listener:", error);
+      }
     }
     if (!progressListenerRegistered && typeof browser.addProgressListener === "function") {
       try {
@@ -1010,7 +1127,40 @@
     }
     if (attachedTabPanels) {
       attachedTabPanels.removeEventListener("focus", onTabPanelsFocus, true);
+      if (builtinSystemMethod === "els") {
+        try {
+          Services.els.removeSystemEventListener(
+            attachedTabPanels,
+            "keydown",
+            onBuiltinTabShortcutBubble,
+            false
+          );
+          Services.els.removeSystemEventListener(
+            attachedTabPanels,
+            "keypress",
+            onBuiltinTabShortcutBubble,
+            false
+          );
+        } catch (_) {}
+      } else if (builtinSystemMethod === "dom") {
+        attachedTabPanels.removeEventListener("keydown", onBuiltinTabShortcutBubble, {
+          capture: false,
+          mozSystemGroup: true,
+        });
+        attachedTabPanels.removeEventListener("keypress", onBuiltinTabShortcutBubble, {
+          capture: false,
+          mozSystemGroup: true,
+        });
+      }
+      builtinSystemMethod = "";
       attachedTabPanels = null;
+    }
+    const tabbox = window.gBrowser?.tabbox;
+    if (tabbox && originalHandleCtrlPageUpDown.has(tabbox)) {
+      try {
+        tabbox.handleCtrlPageUpDown = originalHandleCtrlPageUpDown.get(tabbox);
+      } catch (_) {}
+      originalHandleCtrlPageUpDown.delete(tabbox);
     }
     if (progressListenerRegistered) {
       try {

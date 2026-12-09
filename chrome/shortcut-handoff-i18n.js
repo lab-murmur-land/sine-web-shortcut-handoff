@@ -89,6 +89,11 @@
       toastSiteOn: "{site}: Enabled{globalSuffix}",
       toastSitePaused: "{site}: Paused{globalSuffix}",
       toastGlobalOffSuffix: " (Global off)",
+
+      builtinPrevTab: "Switch to previous tab",
+      builtinNextTab: "Switch to next tab",
+      builtinMoveTabBackward: "Move tab backward",
+      builtinMoveTabForward: "Move tab forward",
     },
     tr: {
       pageTitle: "Kısayol paylaşımı",
@@ -174,6 +179,11 @@
       toastSiteOn: "{site}: Açık{globalSuffix}",
       toastSitePaused: "{site}: Duraklatıldı{globalSuffix}",
       toastGlobalOffSuffix: " (Genel kapalı)",
+
+      builtinPrevTab: "Önceki sekmeye geç",
+      builtinNextTab: "Sonraki sekmeye geç",
+      builtinMoveTabBackward: "Sekmeyi sola taşı",
+      builtinMoveTabForward: "Sekmeyi sağa taşı",
     },
   };
 

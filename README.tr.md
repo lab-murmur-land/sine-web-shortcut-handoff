@@ -25,7 +25,7 @@ Tüm sekmeleri etkileyen tek bir genel kural yerine her site kendi bağımsız k
 ## Özellikler
 
 - **Site bazlı yapılandırma** — `http(s)://host:port`, `file://` ve `moz-extension://<id>` adresleri için ayrı kısayol seçimleri ve aç/kapat durumu.
-- **Dinamik kısayol keşfi** — Zen, Firefox, Geliştirici Araçları ve yüklü eklentilerdeki `<key>` tanımlarını otomatik keşfedip iki düzeyli, daraltılabilir gruplar halinde sunar.
+- **Dinamik kısayol keşfi** — Zen, Firefox, Geliştirici Araçları ve yüklü eklentilerdeki `<key>` tanımlarını (ayrıca `<keyset>` / `about:keyboard` içinde görünmeyen yerleşik `Ctrl+PageUp`/`PageDown` ve `Ctrl+Shift+PageUp`/`PageDown` sekme kısayollarını) otomatik keşfedip iki düzeyli, daraltılabilir gruplar halinde sunar.
 - **Tuşa basarak arama ve toplu işlem** — Kısayol, açıklama veya kimliğe göre arayın; arama kutusunun yanındaki `⌨` butonuna basıp doğrudan tuş kombinasyonuyla filtreleyin; seçimleri topluca **Aktif** / **Pasif** yapın veya **JSON** olarak kopyalayın.
 - **Site aç/kapat kısayolu** — Ayarlar ekranından atayacağınız özel bir kısayolla (`Ctrl`/`Alt`/`Meta` veya `F1`–`F24`) yalnızca aktif sitedeki paylaşımı tek tuşla açıp kapatın ve sağ altta durum bildirimini görün.
 - **Bağımsız genel anahtar** — Ayarlar içindeki **Tüm sitelerde açık** anahtarıyla tüm siteleri geçici olarak duraklatın; site bazlı seçimleriniz bozulmadan korunur.

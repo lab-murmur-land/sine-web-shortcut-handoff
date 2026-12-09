@@ -270,7 +270,7 @@
       }
 
       function buildShortcuts(selectedSet, locale) {
-        return demoItems.map((item) => {
+        const list = demoItems.map((item) => {
           const classified = Shared.classifyShortcut(item.id, item.keyset, item.customGroupLabel);
           return {
             id: item.id,
@@ -288,6 +288,25 @@
             checked: selectedSet.has(item.id),
           };
         });
+        for (const builtin of Shared.BUILTIN_SHORTCUTS) {
+          const description = I18n.t(locale, builtin.descriptionKey);
+          const classified = Shared.classifyShortcut(builtin.id, "builtin", "");
+          list.push({
+            id: builtin.id,
+            shortcut: builtin.shortcut,
+            description,
+            label: `${builtin.shortcut} — ${description} (${builtin.id})`,
+            mainGroupId: classified.mainGroupId,
+            groupId: classified.groupId,
+            customGroupLabel: classified.customGroupLabel,
+            mainGroup: I18n.getMainGroupLabel(locale, classified.mainGroupId),
+            group: I18n.getSubGroupLabel(locale, classified.groupId, classified.customGroupLabel),
+            keyset: "builtin",
+            active: selectedSet.has(builtin.id),
+            checked: selectedSet.has(builtin.id),
+          });
+        }
+        return list;
       }
 
       function postState() {

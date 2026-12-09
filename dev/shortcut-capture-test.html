@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8"><title>Reserved shortcut test</title>
 <style>body{font:20px sans-serif;margin:3em}#out{padding:1em;background:#eee;white-space:pre-wrap}</style>
 <h1>Reserved key capture test</h1>
-<p>With the toolbar toggle ON, press Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+P or Ctrl+Shift+P. The page logs the shortcut and prevents Zen's default action.</p>
-<div id="out">Waiting for Ctrl+W / Ctrl+T / Ctrl+N / Ctrl+P / Ctrl+Shift+P…</div>
-<script>addEventListener("keydown",e=>{const k=e.key.toLowerCase();if(e.ctrlKey&&["w","t","n","p"].includes(k)){e.preventDefault();const combo="Ctrl+"+(e.shiftKey?"Shift+":"")+k.toUpperCase();document.querySelector("#out").textContent=`Captured ${combo} at ${new Date().toLocaleTimeString()} (defaultPrevented=${e.defaultPrevented})`;}} ,true)</script>
+<p>With the site toggle ON, press Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+P, Ctrl+Shift+P, Ctrl+PageUp, Ctrl+PageDown, Ctrl+Shift+PageUp, or Ctrl+Shift+PageDown. The page logs the shortcut and prevents Zen's default action.</p>
+<div id="out">Waiting for Ctrl+W / Ctrl+T / Ctrl+N / Ctrl+P / Ctrl+Shift+P / Ctrl+(Shift+)PageUp/PageDown…</div>
+<script>addEventListener("keydown",e=>{const k=e.key.toLowerCase();const pageKey=e.key==="PageUp"?"PAGE UP":e.key==="PageDown"?"PAGE DOWN":"";if(e.ctrlKey&&(pageKey||["w","t","n","p"].includes(k))){e.preventDefault();const combo="Ctrl+"+(e.shiftKey?"Shift+":"")+(pageKey||k.toUpperCase());document.querySelector("#out").textContent=`Captured ${combo} at ${new Date().toLocaleTimeString()} (defaultPrevented=${e.defaultPrevented})`;}} ,true)</script>

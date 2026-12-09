@@ -1118,6 +1118,21 @@
           active: hasBooleanActive ? Boolean(item.active) : defaultSelected.has(item.id),
         };
       });
+      for (const builtin of Shared.BUILTIN_SHORTCUTS) {
+        const description = I18n.t(state.locale, builtin.descriptionKey);
+        const classified = Shared.classifyShortcut(builtin.id, "builtin", "");
+        state.shortcuts.push({
+          id: builtin.id,
+          shortcut: builtin.shortcut,
+          description,
+          label: `${builtin.shortcut} — ${description} (${builtin.id})`,
+          mainGroupId: classified.mainGroupId,
+          groupId: classified.groupId,
+          customGroupLabel: classified.customGroupLabel,
+          keyset: "builtin",
+          active: defaultSelected.has(builtin.id),
+        });
+      }
       const activeCount = state.shortcuts.filter((item) => item.active).length;
       state.savedSites = [
         { siteKey: "github.com", enabled: true, activeCount, isCurrent: true },

@@ -25,7 +25,7 @@ Instead of a global all-or-nothing override, each site keeps its own independent
 ## Features
 
 - **Per-site configuration** — Separate shortcut selections and enabled/paused state for `http(s)://host:port`, `file://`, and `moz-extension://<id>` pages.
-- **Dynamic keyset discovery** — Automatically discovers `<key>` bindings across Zen, Firefox, Developer Tools, and installed extensions, organized into a collapsible two-level hierarchy.
+- **Dynamic keyset discovery** — Automatically discovers `<key>` bindings across Zen, Firefox, Developer Tools, and installed extensions (plus built-in tab shortcuts `Ctrl+PageUp`/`PageDown` and `Ctrl+Shift+PageUp`/`PageDown` that do not appear in `<keyset>` / `about:keyboard`), organized into a collapsible two-level hierarchy.
 - **Instant key-capture search & bulk editing** — Search by key name, action label, or key ID, press the `⌨` capture button to find a shortcut by pressing its key combo, and mark selections **Active** / **Passive** or export them as **JSON**.
 - **Per-site toggle shortcut** — Assign a custom keyboard shortcut (requiring `Ctrl`/`Alt`/`Meta` or `F1`–`F24`) in Settings to toggle handoff on the active site with a subtle corner toast notification.
 - **Independent global switch** — Pause or resume shortcut handoff across all sites from Settings without erasing per-site configurations.
