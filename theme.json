@@ -3,9 +3,9 @@
   "name": "Web Shortcut Handoff",
   "description": "Choose which Zen keyboard shortcuts are handed to web pages.",
   "author": "ahmbasar",
-  "version": "0.2.0",
+  "version": "0.3.2",
   "createdAt": "2026-12-09",
-  "updatedAt": "2026-12-09T00:00:00Z",
+  "updatedAt": "2026-12-09T01:57:38Z",
   "homepage": "https://github.com/ahmbasar/web-shortcut-handoff",
   "readme": "https://raw.githubusercontent.com/ahmbasar/web-shortcut-handoff/main/README.md",
   "license": "MIT",
@@ -20,5 +20,8 @@
         ]
       }
     }
+  },
+  "style": {
+    "chrome": "chrome/shortcut-handoff.css"
   }
 }

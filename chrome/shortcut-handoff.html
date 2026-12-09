@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Web Shortcut Handoff</title>
+</head>
+<body>
+  <template id="web-shortcut-handoff-template">
+    <div class="web-shortcut-handoff-panel" data-master-enabled="true">
+      <div class="web-shortcut-handoff-header">
+        <strong class="web-shortcut-handoff-title">Kısayol paylaşımı</strong>
+        <label class="web-shortcut-handoff-master-label">
+          <input id="web-shortcut-handoff-master" type="checkbox">
+          <span>Genel olarak açık</span>
+        </label>
+      </div>
+      <input id="web-shortcut-handoff-search"
+             class="web-shortcut-handoff-search"
+             type="search"
+             placeholder="Kısayol veya eylem ara…"
+             aria-label="Kısayollarda ara">
+      <div id="web-shortcut-handoff-list" class="web-shortcut-handoff-list" role="list"></div>
+    </div>
+  </template>
+</body>
+</html>

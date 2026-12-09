@@ -8,8 +8,20 @@ Install Sine, allow JavaScript from unofficial sources in Sine Mods, then instal
 
 ## Configure shortcuts
 
-Click the ⌨ toolbar button to see the keyboard shortcuts defined by Zen. Check a shortcut to let the active web page receive it. Choices are saved per shortcut and applied across browser windows. Uncheck it to restore Zen's original behavior.
+Click the ⌨ toolbar button to see the keyboard shortcuts defined by Zen. Search by shortcut or action, then check a shortcut to let the active web page receive it. Choices are saved per shortcut and applied across browser windows. Use **Genel olarak açık** to pause or resume all selected shortcuts at once; turning it off keeps your per-shortcut choices for later. Uncheck an individual shortcut to restore Zen's original behavior for it.
 
 The list is discovered from Zen's current keyset, so it can include shortcuts beyond the common Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+P and Ctrl+Shift+P bindings.
+
+## Project files
+
+- chrome/shortcut-handoff.html contains the toolbar button and popup markup.
+- chrome/shortcut-handoff.css contains the browser UI styles loaded by Sine.
+- chrome/shortcut-handoff.uc.js loads the markup and handles preferences, filtering, and key updates.
+
+The local installer copies these files into the installed Sine mod directory. Restart Zen after updates to load the new assets.
+
+## Update a local Sine install
+
+After installing the mod once through Sine, run `./install-local.sh` from this repository. The script updates matching Sine installs below `ZEN_PROFILE_ROOT` (the default is the Zen Flatpak .zen directory), rejects symlinked mod targets, stages files beside their destinations, and replaces each file atomically. Point `ZEN_PROFILE_ROOT` at a single profile directory to limit the update scope. Restart Zen after each update.
 
 This mod is experimental and targets Zen's internal browser UI. Browser updates may change key IDs or event handling.
